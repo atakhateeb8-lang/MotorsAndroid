@@ -1,15 +1,20 @@
 package com.ata.motors
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -21,6 +26,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -29,6 +35,7 @@ class MainActivity : Activity() {
     private val navy = 0xFF203D63.toInt()
     private val pale = 0xFFF3F6FA.toInt()
     private var printView: WebView? = null
+    private var nameAnim: ValueAnimator? = null
 
     private val order = listOf(
         "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
@@ -152,12 +159,68 @@ class MainActivity : Activity() {
     }
 
     private fun home() {
+        nameAnim?.cancel()
         val root = base("تسجيل بيانات المحركات الكهربائية")
-        val info = TextView(this).apply {
-            text = "إدارة سجلات المحركات"; textSize = 17f; gravity = Gravity.CENTER
-            setTextColor(navy); setPadding(0, dp(20), 0, dp(28))
+
+        val name = TextView(this)
+        name.text = "Ata Al-Khateeb"
+        name.textSize = 42f
+        name.gravity = Gravity.CENTER
+        name.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        name.typeface = Typeface.create("cursive", Typeface.BOLD)
+        name.setShadowLayer(8f, 3f, 3f, 0x66000000)
+        name.setPadding(0, dp(8), 0, dp(4))
+        root.addView(name, LinearLayout.LayoutParams(-1, -2))
+
+        val anim = ValueAnimator.ofArgb(
+            0xFFD81B60.toInt(), 0xFF1E88E5.toInt(), 0xFF43A047.toInt(),
+            0xFFF9A825.toInt(), 0xFF8E24AA.toInt()
+        )
+        anim.duration = 6000
+        anim.repeatCount = ValueAnimator.INFINITE
+        anim.repeatMode = ValueAnimator.REVERSE
+        anim.addUpdateListener { name.setTextColor(it.animatedValue as Int) }
+        anim.start()
+        nameAnim = anim
+        root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) { anim.cancel() }
+        })
+
+        val phone = TextView(this)
+        phone.text = "Phone: 0598-158-638"
+        phone.textSize = 19f
+        phone.gravity = Gravity.CENTER
+        phone.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        phone.setTextColor(navy)
+        phone.typeface = Typeface.DEFAULT_BOLD
+        phone.setPadding(0, dp(4), 0, dp(4))
+        phone.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:0598158638")))
+            } catch (e: Exception) {
+                Toast.makeText(this, "تعذر فتح شاشة الاتصال", Toast.LENGTH_SHORT).show()
+            }
         }
-        root.addView(info)
+        root.addView(phone, LinearLayout.LayoutParams(-1, -2))
+
+        val wa = TextView(this)
+        wa.text = "WhatsApp: +972 598-158-638"
+        wa.textSize = 19f
+        wa.gravity = Gravity.CENTER
+        wa.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        wa.setTextColor(0xFF1B8E3E.toInt())
+        wa.typeface = Typeface.DEFAULT_BOLD
+        wa.setPadding(0, dp(4), 0, dp(16))
+        wa.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/972598158638")))
+            } catch (e: Exception) {
+                Toast.makeText(this, "تعذر فتح واتساب", Toast.LENGTH_SHORT).show()
+            }
+        }
+        root.addView(wa, LinearLayout.LayoutParams(-1, -2))
+
         root.addView(button("＋ إضافة محرك", 1) { form(null) })
         root.addView(button("⌕ البحث في السجلات", 0) { search() })
         root.addView(button("عرض جميع السجلات", 0) { showRecords("") })
@@ -252,6 +315,53 @@ class MainActivity : Activity() {
                 .show()
         }
         return view
+    }
+
+    private fun timeFmt() = SimpleDateFormat("hh:mm a", Locale("ar"))
+
+    private fun makeDateField(): EditText {
+        val f = EditText(this)
+        f.isFocusable = false
+        f.isFocusableInTouchMode = false
+        f.isCursorVisible = false
+        f.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_my_calendar, 0, 0, 0)
+        f.setOnClickListener {
+            val cal = Calendar.getInstance()
+            val parts = f.text.toString().trim().split("-")
+            if (parts.size == 3) {
+                val y = parts[0].toIntOrNull()
+                val m = parts[1].toIntOrNull()
+                val d = parts[2].toIntOrNull()
+                if (y != null && m != null && d != null) cal.set(y, m - 1, d)
+            }
+            DatePickerDialog(this, { _, y, m, d ->
+                f.setText(String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d))
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+        }
+        return f
+    }
+
+    private fun makeTimeField(): EditText {
+        val f = EditText(this)
+        f.isFocusable = false
+        f.isFocusableInTouchMode = false
+        f.isCursorVisible = false
+        f.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_recent_history, 0, 0, 0)
+        f.setOnClickListener {
+            val cal = Calendar.getInstance()
+            try {
+                val parsed = timeFmt().parse(f.text.toString().trim())
+                if (parsed != null) cal.time = parsed
+            } catch (e: Exception) {
+            }
+            TimePickerDialog(this, { _, h, m ->
+                val c = Calendar.getInstance()
+                c.set(Calendar.HOUR_OF_DAY, h)
+                c.set(Calendar.MINUTE, m)
+                f.setText(timeFmt().format(c.time))
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).show()
+        }
+        return f
     }
 
     private fun customerNames(): List<String> {
@@ -442,9 +552,13 @@ class MainActivity : Activity() {
                 return@forEach
             }
             val value = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                else if (id == null && key == "time") SimpleDateFormat("hh:mm a", Locale("ar")).format(Date())
+                else if (id == null && key == "time") timeFmt().format(Date())
                 else existing[key] ?: ""
-            val edit: EditText = if (key == "customer") {
+            val edit: EditText = if (key == "date") {
+                makeDateField()
+            } else if (key == "time") {
+                makeTimeField()
+            } else if (key == "customer") {
                 makeCombo("customer", customerNames(), lbl("customer"), true)
             } else if (combos.containsKey(key)) {
                 makeCombo(key, db.options(key, combos[key]!!))
