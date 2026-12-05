@@ -7,15 +7,15 @@ import android.database.sqlite.SQLiteOpenHelper
 
 data class MotorRecord(val id: Long, val values: Map<String, String>)
 
-class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 2) {
     val fields = listOf(
         "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
         "ext_conn", "int_conn", "connections", "turns", "net_turns", "wires", "wire_size",
         "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
-        "wire_weight", "burn_cause", "notes"
+        "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
     )
     private val labels = mapOf(
-        "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة",
+        "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة (HP / KW)",
         "customer" to "اسم الزبون", "voltage" to "الفولت", "function" to "وظيفة المحرك",
         "speed" to "السرعة", "maker" to "الشركة المصنعة",
         "ext_conn" to "التوصيل الخارجي", "int_conn" to "التوصيل الداخلي",
@@ -23,8 +23,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 1) {
         "net_turns" to "عدد اللفات الصافي", "wires" to "عدد الأسلاك",
         "wire_size" to "قياس الأسلاك", "step_type" to "نوع الخطوة",
         "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
-        "sheet_len" to "طول الصاج (سم)", "sheet_dia" to "قطر الصاج (سم)",
-        "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (كغم)",
+        "sheet_len" to "طول الصاج (Cm)", "sheet_dia" to "قطر الصاج (Cm)",
+        "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (Kg)",
+        "wire_pct" to "نسبة الزيادة", "wire_total" to "الوزن بعد الزيادة (Kg)",
         "burn_cause" to "سبب الحرق", "notes" to "ملاحظات"
     )
     fun label(key: String) = labels[key] ?: key
@@ -35,7 +36,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 1) {
         db.execSQL("CREATE TABLE IF NOT EXISTS options (id INTEGER PRIMARY KEY AUTOINCREMENT, field TEXT, value TEXT, UNIQUE(field,value))")
         db.execSQL("CREATE TABLE IF NOT EXISTS hidden_options (field TEXT, value TEXT, UNIQUE(field,value))")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            for (c in listOf("wire_pct", "wire_total")) {
+                try {
+                    db.execSQL("ALTER TABLE motors ADD COLUMN \"$c\" TEXT")
+                } catch (e: Exception) {
+                }
+            }
+        }
+    }
 
     fun save(values: Map<String, String>, id: Long? = null) {
         val cv = ContentValues()
@@ -43,8 +54,8 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 1) {
         val db = writableDatabase
         if (id == null) db.insert("motors", null, cv)
         else db.update("motors", cv, "id=?", arrayOf(id.toString()))
-        val optionFields = listOf("power","voltage","speed","ext_conn","int_conn","connections",
-            "wire_size","step_type","step_value","winding","slots","burn_cause")
+        val optionFields = listOf("power", "voltage", "speed", "ext_conn", "int_conn", "connections",
+            "wire_size", "step_type", "step_value", "winding", "slots", "burn_cause")
         optionFields.forEach { key ->
             val vals = if (key == "wire_size") (values[key] ?: "").split(" / ") else listOf(values[key] ?: "")
             vals.map { it.trim() }.filter { it.isNotEmpty() }.forEach { v ->
@@ -65,7 +76,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 1) {
     }
 
     fun all(query: String = ""): List<MotorRecord> {
-        val keys = listOf("customer","maker","function","date","power","speed","notes")
+        val keys = listOf("customer", "maker", "function", "date", "power", "speed", "notes")
         val where = if (query.isBlank()) "" else " WHERE " + keys.joinToString(" OR ") { "\"$it\" LIKE ?" }
         val args = if (query.isBlank()) emptyArray() else Array(keys.size) { "%$query%" }
         val out = mutableListOf<MotorRecord>()
