@@ -5,6 +5,11 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -29,7 +34,7 @@ class MainActivity : Activity() {
         "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
         "ext_conn", "int_conn", "connections", "turns", "wires", "net_turns", "wire_size",
         "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
-        "wire_weight", "burn_cause", "notes"
+        "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
     )
 
     private val labelMap = mapOf(
@@ -40,8 +45,9 @@ class MainActivity : Activity() {
         "turns" to "عدد اللفات", "net_turns" to "عدد اللفات الصافي",
         "wires" to "عدد الأسلاك", "wire_size" to "قياسات الأسلاك",
         "step_type" to "نوع الخطوة", "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
-        "sheet_len" to "طول الصاج (CM)", "sheet_dia" to "قطر الصاج (CM)",
-        "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (KG)",
+        "sheet_len" to "طول الصاج (Cm)", "sheet_dia" to "قطر الصاج (Cm)",
+        "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (Kg)",
+        "wire_pct" to "نسبة الزيادة", "wire_total" to "الوزن بعد الزيادة (Kg)",
         "burn_cause" to "سبب الحرق", "notes" to "ملاحظات"
     )
 
@@ -68,14 +74,57 @@ class MainActivity : Activity() {
         }
         val heading = TextView(this).apply {
             text = title; textSize = 22f; setTextColor(navy); gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(14)); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(12), 0, dp(14)); typeface = Typeface.DEFAULT_BOLD
         }
         root.addView(heading)
         return root
     }
 
-    private fun button(text: String, action: () -> Unit): Button =
-        Button(this).apply { this.text = text; isAllCaps = false; textSize = 17f; setOnClickListener { action() } }
+    private fun bevelLayer(top: Int, bottom: Int, edge: Int, pressed: Boolean): LayerDrawable {
+        val r = dp(10).toFloat()
+        val shadow = GradientDrawable()
+        shadow.setColor(edge)
+        shadow.cornerRadius = r
+        val face = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
+        face.cornerRadius = r
+        face.setStroke(dp(1), edge)
+        val ld = LayerDrawable(arrayOf<Drawable>(shadow, face))
+        ld.setLayerInset(0, 0, dp(3), 0, 0)
+        if (pressed) ld.setLayerInset(1, 0, dp(3), 0, 0) else ld.setLayerInset(1, 0, 0, 0, dp(3))
+        return ld
+    }
+
+    // style: 0 = blue, 1 = green, 2 = red, 3 = orange
+    private fun styleButton(b: Button, style: Int) {
+        val c = when (style) {
+            1 -> intArrayOf(0xFF86E086.toInt(), 0xFF2E9B2E.toInt(), 0xFF1B6B1B.toInt())
+            2 -> intArrayOf(0xFFF59A8B.toInt(), 0xFFCB2D2D.toInt(), 0xFF861616.toInt())
+            3 -> intArrayOf(0xFFFFD27A.toInt(), 0xFFE08A00.toInt(), 0xFF8F5300.toInt())
+            else -> intArrayOf(0xFF7FB2F5.toInt(), 0xFF2F66C8.toInt(), 0xFF1A3F8F.toInt())
+        }
+        val sl = StateListDrawable()
+        sl.addState(intArrayOf(android.R.attr.state_pressed), bevelLayer(c[1], c[2], c[2], true))
+        sl.addState(intArrayOf(), bevelLayer(c[0], c[1], c[2], false))
+        b.background = sl
+        b.setTextColor(0xFFFFFFFF.toInt())
+        b.typeface = Typeface.DEFAULT_BOLD
+        b.setShadowLayer(2f, 1f, 1f, 0xAA000000.toInt())
+        b.stateListAnimator = null
+        b.setPadding(dp(8), dp(4), dp(8), dp(7))
+    }
+
+    private fun button(text: String, style: Int = 0, action: () -> Unit): Button {
+        val b = Button(this)
+        b.text = text
+        b.isAllCaps = false
+        b.textSize = 17f
+        styleButton(b, style)
+        b.setOnClickListener { action() }
+        val lp = LinearLayout.LayoutParams(-1, dp(56))
+        lp.setMargins(0, dp(6), 0, dp(6))
+        b.layoutParams = lp
+        return b
+    }
 
     private fun newBar(): LinearLayout {
         val bar = LinearLayout(this)
@@ -84,15 +133,22 @@ class MainActivity : Activity() {
         return bar
     }
 
-    private fun addBarButton(bar: LinearLayout, label: String, action: () -> Unit) {
+    private fun addBarButton(bar: LinearLayout, label: String, style: Int = 0, action: () -> Unit) {
         val b = Button(this)
         b.text = label
         b.isAllCaps = false
         b.textSize = 15f
+        styleButton(b, style)
         b.setOnClickListener { action() }
-        val lp = LinearLayout.LayoutParams(0, dp(48), 1f)
-        lp.setMargins(dp(3), 0, dp(3), 0)
+        val lp = LinearLayout.LayoutParams(0, dp(50), 1f)
+        lp.setMargins(dp(3), dp(2), dp(3), dp(2))
         bar.addView(b, lp)
+    }
+
+    private fun cellLp(): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(0, dp(50), 1f)
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+        return lp
     }
 
     private fun home() {
@@ -102,9 +158,9 @@ class MainActivity : Activity() {
             setTextColor(navy); setPadding(0, dp(20), 0, dp(28))
         }
         root.addView(info)
-        root.addView(button("＋ إضافة محرك") { form(null) })
-        root.addView(button("⌕ البحث في السجلات") { search() })
-        root.addView(button("عرض جميع السجلات") { showRecords("") })
+        root.addView(button("＋ إضافة محرك", 1) { form(null) })
+        root.addView(button("⌕ البحث في السجلات", 0) { search() })
+        root.addView(button("عرض جميع السجلات", 0) { showRecords("") })
         setContentView(root)
     }
 
@@ -120,19 +176,19 @@ class MainActivity : Activity() {
     private fun search() {
         val (root, content) = scrollPage("البحث عن محرك")
         val bar = newBar()
-        addBarButton(bar, "رجوع") { home() }
+        addBarButton(bar, "رجوع", 0) { home() }
         root.addView(bar, 0)
         val q = EditText(this).apply { hint = "اكتب اسم الزبون أو الشركة أو القدرة..."; textSize = 16f }
         content.addView(q)
-        content.addView(button("بحث") { showRecords(q.text.toString()) })
-        content.addView(button("عرض الكل") { showRecords("") })
+        content.addView(button("بحث", 1) { showRecords(q.text.toString()) })
+        content.addView(button("عرض الكل", 0) { showRecords("") })
         setContentView(root)
     }
 
     private fun showRecords(query: String) {
         val (root, content) = scrollPage("سجلات المحركات")
         val topBar = newBar()
-        addBarButton(topBar, "رجوع") { search() }
+        addBarButton(topBar, "رجوع", 0) { search() }
         root.addView(topBar, 0)
         val records = db.all(query)
         if (records.isEmpty()) {
@@ -151,9 +207,9 @@ class MainActivity : Activity() {
             }
             card.addView(nameView)
             val row = newBar()
-            addBarButton(row, "فتح / تعديل") { form(r.id) }
-            addBarButton(row, "طباعة") { printHtml(recordHtml(r.values)) }
-            addBarButton(row, "حذف") {
+            addBarButton(row, "فتح / تعديل", 0) { form(r.id) }
+            addBarButton(row, "طباعة", 3) { printHtml(recordHtml(r.values)) }
+            addBarButton(row, "حذف", 2) {
                 AlertDialog.Builder(this@MainActivity).setTitle("تأكيد الحذف")
                     .setMessage("هل تريد حذف سجل المحرك رقم ${r.id}؟")
                     .setNegativeButton("إلغاء", null)
@@ -296,23 +352,86 @@ class MainActivity : Activity() {
                 f.setText(if (i < old.size) old[i] else "")
                 f.textSize = 15f
                 f.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                val lp = LinearLayout.LayoutParams(0, dp(50), 1f)
-                lp.setMargins(dp(3), dp(3), dp(3), dp(3))
-                row?.addView(f, lp)
+                row?.addView(f, cellLp())
                 wireFields.add(f)
             }
             val rem = n % 3
             if (rem != 0) {
                 for (j in 0 until (3 - rem)) {
-                    val sp = View(this)
-                    val lp2 = LinearLayout.LayoutParams(0, dp(50), 1f)
-                    lp2.setMargins(dp(3), dp(3), dp(3), dp(3))
-                    row?.addView(sp, lp2)
+                    row?.addView(View(this), cellLp())
                 }
             }
         }
 
         order.forEach { key ->
+            if (key == "wire_pct" || key == "wire_total") return@forEach
+
+            if (key == "wire_weight") {
+                val head = LinearLayout(this)
+                head.orientation = LinearLayout.HORIZONTAL
+                head.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                for (t in listOf(lbl("wire_weight"), lbl("wire_pct"), lbl("wire_total"))) {
+                    val tv = TextView(this)
+                    tv.text = t
+                    tv.textSize = 13f
+                    tv.setTextColor(navy)
+                    tv.setPadding(dp(3), dp(8), dp(3), dp(3))
+                    head.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                content.addView(head)
+
+                val wEdit = EditText(this)
+                wEdit.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                wEdit.setText(existing["wire_weight"] ?: "")
+                wEdit.textSize = 16f
+                wEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
+
+                val pctOptions = (5..20).map { "$it%" }
+                val pEdit = makeCombo("wire_pct", pctOptions, lbl("wire_pct"))
+                pEdit.setText(existing["wire_pct"] ?: "")
+                pEdit.textSize = 16f
+                pEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
+
+                val tEdit = EditText(this)
+                tEdit.isFocusable = false
+                tEdit.isFocusableInTouchMode = false
+                tEdit.isCursorVisible = false
+                tEdit.setText(existing["wire_total"] ?: "")
+                tEdit.textSize = 16f
+                tEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
+
+                fun updateTotal() {
+                    val w = wEdit.text.toString().trim().toDoubleOrNull()
+                    val p = pEdit.text.toString().replace("%", "").trim().toDoubleOrNull()
+                    if (w != null && p != null) {
+                        val r = Math.round(w * (1 + p / 100.0) * 100.0) / 100.0
+                        tEdit.setText(if (r % 1.0 == 0.0) r.toInt().toString() else String.format(Locale.US, "%.2f", r))
+                    } else {
+                        tEdit.setText("")
+                    }
+                }
+                val tw = object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateTotal() }
+                    override fun afterTextChanged(s: Editable?) {}
+                }
+                wEdit.addTextChangedListener(tw)
+                pEdit.addTextChangedListener(tw)
+
+                val wRow = LinearLayout(this)
+                wRow.orientation = LinearLayout.HORIZONTAL
+                wRow.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                wRow.addView(wEdit, cellLp())
+                wRow.addView(pEdit, cellLp())
+                wRow.addView(tEdit, cellLp())
+                content.addView(wRow, LinearLayout.LayoutParams(-1, -2))
+
+                inputs["wire_weight"] = wEdit
+                inputs["wire_pct"] = pEdit
+                inputs["wire_total"] = tEdit
+                return@forEach
+            }
+
             val label = TextView(this).apply {
                 text = lbl(key); textSize = 15f; setTextColor(navy)
                 setPadding(0, dp(8), 0, dp(3))
@@ -400,9 +519,9 @@ class MainActivity : Activity() {
         }
 
         val bar = newBar()
-        addBarButton(bar, "رجوع") { home() }
-        addBarButton(bar, "طباعة") { printHtml(recordHtml(collect())) }
-        addBarButton(bar, "حفظ") { doSave() }
+        addBarButton(bar, "رجوع", 0) { home() }
+        addBarButton(bar, "طباعة", 3) { printHtml(recordHtml(collect())) }
+        addBarButton(bar, "حفظ", 1) { doSave() }
         root.addView(bar, 0)
         setContentView(root)
     }
