@@ -25,6 +25,28 @@ class MainActivity : Activity() {
     private val pale = 0xFFF3F6FA.toInt()
     private var printView: WebView? = null
 
+    private val order = listOf(
+        "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
+        "ext_conn", "int_conn", "connections", "turns", "wires", "net_turns", "wire_size",
+        "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
+        "wire_weight", "burn_cause", "notes"
+    )
+
+    private val labelMap = mapOf(
+        "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة (HP / KW)",
+        "customer" to "اسم الزبون", "voltage" to "الفولت", "function" to "وظيفة المحرك",
+        "speed" to "السرعة", "maker" to "الشركة المصنعة", "ext_conn" to "التوصيل الخارجي",
+        "int_conn" to "التوصيل الداخلي", "connections" to "عدد الوصلات في جميع المحرك",
+        "turns" to "عدد اللفات", "net_turns" to "عدد اللفات الصافي",
+        "wires" to "عدد الأسلاك", "wire_size" to "قياسات الأسلاك",
+        "step_type" to "نوع الخطوة", "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
+        "sheet_len" to "طول الصاج (CM)", "sheet_dia" to "قطر الصاج (CM)",
+        "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (KG)",
+        "burn_cause" to "سبب الحرق", "notes" to "ملاحظات"
+    )
+
+    private fun lbl(key: String): String = labelMap[key] ?: key
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         db = Db(this)
@@ -122,12 +144,12 @@ class MainActivity : Activity() {
                 setBackgroundColor(0xFFFFFFFF.toInt())
             }
             val d = r.values
-            card.addView(TextView(this).apply {
-                text = "رقم ${r.id}  •  ${d["customer"]}"; textSize = 18f; setTextColor(navy)
-            })
-            card.addView(TextView(this).apply {
-                text = "${d["power"]}   |   ${d["speed"]}\n${d["maker"]}"; textSize = 15f
-            })
+            val nameView = TextView(this).apply {
+                text = "${r.id}. ${d["customer"] ?: ""}"; textSize = 18f; setTextColor(navy)
+                setPadding(0, dp(6), 0, dp(6))
+                setOnClickListener { form(r.id) }
+            }
+            card.addView(nameView)
             val row = newBar()
             addBarButton(row, "فتح / تعديل") { form(r.id) }
             addBarButton(row, "طباعة") { printHtml(recordHtml(r.values)) }
@@ -144,18 +166,20 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun makeCombo(key: String, options: List<String>, title: String = db.label(key)): EditText {
+    private fun makeCombo(key: String, options: List<String>, title: String = lbl(key), otherFirst: Boolean = false): EditText {
         val view = EditText(this)
         view.isFocusable = false
         view.isFocusableInTouchMode = false
         view.isCursorVisible = false
         view.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.arrow_down_float, 0, 0, 0)
         view.setOnClickListener {
-            val items = (options + "✎ كتابة قيمة أخرى...").toTypedArray()
+            val otherText = if (key == "customer") "✎ كتابة اسم جديد..." else "✎ كتابة قيمة أخرى..."
+            val all: List<String> = if (otherFirst) listOf(otherText) + options else options + otherText
             AlertDialog.Builder(this)
                 .setTitle(title)
-                .setItems(items) { _, which ->
-                    if (which == options.size) {
+                .setItems(all.toTypedArray()) { _, which ->
+                    val isOther = if (otherFirst) which == 0 else which == options.size
+                    if (isOther) {
                         val input = EditText(this)
                         input.setText(view.text.toString())
                         AlertDialog.Builder(this)
@@ -165,7 +189,8 @@ class MainActivity : Activity() {
                             .setNegativeButton("إلغاء", null)
                             .show()
                     } else {
-                        view.setText(options[which])
+                        val chosen = if (otherFirst) options[which - 1] else options[which]
+                        view.setText(chosen)
                     }
                 }
                 .show()
@@ -173,15 +198,23 @@ class MainActivity : Activity() {
         return view
     }
 
+    private fun customerNames(): List<String> {
+        val out = ArrayList<String>()
+        db.readableDatabase.rawQuery("SELECT DISTINCT customer FROM motors WHERE customer <> '' ORDER BY customer", null).use { c ->
+            while (c.moveToNext()) out.add(c.getString(0))
+        }
+        return out
+    }
+
     private fun esc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     private fun recordHtml(values: Map<String, String>): String {
         val rows = StringBuilder()
-        db.fields.forEach { k ->
+        order.forEach { k ->
             val v = values[k] ?: ""
             if (v.isNotBlank()) {
                 val vv = esc(v).replace("\n", "<br>")
-                rows.append("<tr><td class='k'>" + esc(db.label(k)) + "</td><td>" + vv + "</td></tr>")
+                rows.append("<tr><td class='k'>" + esc(lbl(k)) + "</td><td>" + vv + "</td></tr>")
             }
         }
         val css = "body{font-family:sans-serif;font-size:15px;padding:12px}" +
@@ -223,29 +256,23 @@ class MainActivity : Activity() {
         var pendingWires: List<String> = (existing["wire_size"] ?: "").split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
 
         val combos = mapOf(
-            "power" to powerOptions(), "voltage" to listOf("220/380","380/660"),
-            "maker" to listOf("ألماني","تركي","صيني","إيطالي","إسرائيلي","سويدي","هندي"),
-            "speed" to listOf("2800 — 2 قطب","1400 — 4 قطب","900 — 6 قطب","750 — 8 قطب","600 — 10 قطب","500 — 12 قطب","428 — 14 قطب","375 — 16 قطب","333 — 18 قطب","300 — 20 قطب"),
-            "ext_conn" to listOf("دلتا Δ","ستار Y","ستار دلتا Y/Δ"),
-            "int_conn" to listOf("توالي","توازي","توالي توازي"),
+            "power" to powerOptions(),
+            "voltage" to listOf("220/380", "380/660"),
+            "function" to listOf(
+                "مضخة ماء خارجية", "مضخة ماء غاطس", "محرك ونش بدون بريك",
+                "محرك ونش مع بريك دي سي", "محرك ونش مع بريك اي سي 3 فاز",
+                "محرك منجل كبير", "محرك منجل صغير"
+            ),
+            "maker" to listOf("ألماني", "تركي", "صيني", "إيطالي", "إسرائيلي", "سويدي", "هندي"),
+            "speed" to listOf("2800 — 2 قطب", "1400 — 4 قطب", "900 — 6 قطب", "750 — 8 قطب", "600 — 10 قطب", "500 — 12 قطب", "428 — 14 قطب", "375 — 16 قطب", "333 — 18 قطب", "300 — 20 قطب"),
+            "ext_conn" to listOf("دلتا Δ", "ستار Y", "ستار دلتا Y/Δ"),
+            "int_conn" to listOf("توالي", "توازي", "توالي توازي"),
             "connections" to (6..36 step 3).map { it.toString() },
-            "step_type" to listOf("درج","عادي"),
+            "step_type" to listOf("درج", "عادي"),
             "step_value" to (2..31).map { "1-$it" },
-            "winding" to listOf("ملف 1 مجرى عادي","ملف 1 مجرى مقسوم","ملفين في المجرى"),
+            "winding" to listOf("ملف 1 مجرى عادي", "ملف 1 مجرى مقسوم", "ملفين في المجرى"),
             "slots" to (6..96 step 3).map { it.toString() },
-            "burn_cause" to listOf("حمل زائد","قصر بين اللفات","انقطاع فاز","رطوبة","تعطل بيرين","جهد غير مناسب")
-        )
-        val labels = mapOf(
-            "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة",
-            "customer" to "اسم الزبون", "voltage" to "الفولت", "function" to "وظيفة المحرك",
-            "speed" to "السرعة", "maker" to "الشركة المصنعة", "ext_conn" to "التوصيل الخارجي",
-            "int_conn" to "التوصيل الداخلي", "connections" to "عدد الوصلات في جميع المحرك",
-            "turns" to "عدد اللفات", "net_turns" to "عدد اللفات الصافي",
-            "wires" to "عدد الأسلاك", "wire_size" to "قياسات الأسلاك",
-            "step_type" to "نوع الخطوة", "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
-            "sheet_len" to "طول الصاج (سم)", "sheet_dia" to "قطر الصاج (سم)",
-            "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (كغم)",
-            "burn_cause" to "سبب الحرق", "notes" to "ملاحظات"
+            "burn_cause" to listOf("حمل زائد", "قصر بين اللفات", "انقطاع فاز", "رطوبة", "تعطل بيرين", "جهد غير مناسب")
         )
 
         fun rebuildWires(count: Int) {
@@ -255,25 +282,39 @@ class MainActivity : Activity() {
             wireFields.clear()
             val n = if (count < 0) 0 else if (count > 60) 60 else count
             val opts = db.options("wire_size", wireDefaults())
+            var row: LinearLayout? = null
             for (i in 0 until n) {
-                val lbl = TextView(this)
-                lbl.text = "سلك رقم ${i + 1}"
-                lbl.textSize = 14f
-                lbl.setTextColor(navy)
-                lbl.setPadding(0, dp(6), 0, dp(2))
-                wireBox.addView(lbl)
+                if (i % 3 == 0) {
+                    val r = LinearLayout(this)
+                    r.orientation = LinearLayout.HORIZONTAL
+                    r.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    wireBox.addView(r, LinearLayout.LayoutParams(-1, -2))
+                    row = r
+                }
                 val f = makeCombo("wire_size", opts, "قياس السلك رقم ${i + 1}")
+                f.hint = "${i + 1}"
                 f.setText(if (i < old.size) old[i] else "")
-                f.textSize = 16f
+                f.textSize = 15f
                 f.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                wireBox.addView(f, LinearLayout.LayoutParams(-1, dp(50)))
+                val lp = LinearLayout.LayoutParams(0, dp(50), 1f)
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3))
+                row?.addView(f, lp)
                 wireFields.add(f)
+            }
+            val rem = n % 3
+            if (rem != 0) {
+                for (j in 0 until (3 - rem)) {
+                    val sp = View(this)
+                    val lp2 = LinearLayout.LayoutParams(0, dp(50), 1f)
+                    lp2.setMargins(dp(3), dp(3), dp(3), dp(3))
+                    row?.addView(sp, lp2)
+                }
             }
         }
 
-        db.fields.forEach { key ->
+        order.forEach { key ->
             val label = TextView(this).apply {
-                text = labels[key] ?: key; textSize = 15f; setTextColor(navy)
+                text = lbl(key); textSize = 15f; setTextColor(navy)
                 setPadding(0, dp(8), 0, dp(3))
             }
             content.addView(label)
@@ -284,12 +325,14 @@ class MainActivity : Activity() {
             val value = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 else if (id == null && key == "time") SimpleDateFormat("hh:mm a", Locale("ar")).format(Date())
                 else existing[key] ?: ""
-            val edit: EditText = if (combos.containsKey(key)) {
+            val edit: EditText = if (key == "customer") {
+                makeCombo("customer", customerNames(), lbl("customer"), true)
+            } else if (combos.containsKey(key)) {
                 makeCombo(key, db.options(key, combos[key]!!))
             } else {
                 EditText(this).apply {
                     if (key == "notes") { minLines = 3; gravity = Gravity.TOP }
-                    if (key in listOf("turns","wires","net_turns")) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    if (key in listOf("turns", "wires", "net_turns")) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
                 }
             }
             edit.setText(value)
@@ -343,12 +386,14 @@ class MainActivity : Activity() {
                 return
             }
             db.save(vals, id)
-            val mk = vals["maker"] ?: ""
-            if (mk.isNotEmpty()) {
-                val cv = ContentValues()
-                cv.put("field", "maker")
-                cv.put("value", mk)
-                db.writableDatabase.insertWithOnConflict("options", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            for (k in listOf("maker", "function")) {
+                val v = vals[k] ?: ""
+                if (v.isNotEmpty()) {
+                    val cv = ContentValues()
+                    cv.put("field", k)
+                    cv.put("value", v)
+                    db.writableDatabase.insertWithOnConflict("options", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                }
             }
             Toast.makeText(this, "تم حفظ البيانات", Toast.LENGTH_SHORT).show()
             showRecords("")
@@ -363,13 +408,13 @@ class MainActivity : Activity() {
     }
 
     private fun powerOptions(): List<String> {
-        val hp = listOf("1/4" to "0.18","1/2" to "0.37","3/4" to "0.55","1" to "0.75","1.5" to "1.1",
-            "2" to "1.5","3" to "2.2","4" to "3","5" to "3.7","5.5" to "4","7.5" to "5.5",
-            "10" to "7.5","12.5" to "9.2","15" to "11","20" to "15","25" to "18.5",
-            "30" to "22","40" to "30","50" to "37","60" to "45","75" to "55","100" to "75",
-            "125" to "90","150" to "110","175" to "132","200" to "150","225" to "168",
-            "250" to "186","275" to "205","300" to "224","325" to "242","350" to "261",
-            "375" to "280","400" to "298","425" to "317","450" to "336","475" to "354","500" to "373")
+        val hp = listOf("1/4" to "0.18", "1/2" to "0.37", "3/4" to "0.55", "1" to "0.75", "1.5" to "1.1",
+            "2" to "1.5", "3" to "2.2", "4" to "3", "5" to "3.7", "5.5" to "4", "7.5" to "5.5",
+            "10" to "7.5", "12.5" to "9.2", "15" to "11", "20" to "15", "25" to "18.5",
+            "30" to "22", "40" to "30", "50" to "37", "60" to "45", "75" to "55", "100" to "75",
+            "125" to "90", "150" to "110", "175" to "132", "200" to "150", "225" to "168",
+            "250" to "186", "275" to "205", "300" to "224", "325" to "242", "350" to "261",
+            "375" to "280", "400" to "298", "425" to "317", "450" to "336", "475" to "354", "500" to "373")
         return hp.map { "${it.first} HP — ${it.second} KW" }
     }
 }
