@@ -160,7 +160,7 @@ class MainActivity : Activity() {
 
     private fun home() {
         nameAnim?.cancel()
-        val root = base("تسجيل بيانات المحركات الكهربائية")
+        val (root, content) = scrollPage("تسجيل بيانات المحركات الكهربائية")
 
         val name = TextView(this)
         name.text = "Ata Al-Khateeb"
@@ -170,7 +170,7 @@ class MainActivity : Activity() {
         name.typeface = Typeface.create("cursive", Typeface.BOLD)
         name.setShadowLayer(8f, 3f, 3f, 0x66000000)
         name.setPadding(0, dp(8), 0, dp(4))
-        root.addView(name, LinearLayout.LayoutParams(-1, -2))
+        content.addView(name, LinearLayout.LayoutParams(-1, -2))
 
         val anim = ValueAnimator.ofArgb(
             0xFFD81B60.toInt(), 0xFF1E88E5.toInt(), 0xFF43A047.toInt(),
@@ -202,7 +202,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "تعذر فتح شاشة الاتصال", Toast.LENGTH_SHORT).show()
             }
         }
-        root.addView(phone, LinearLayout.LayoutParams(-1, -2))
+        content.addView(phone, LinearLayout.LayoutParams(-1, -2))
 
         val wa = TextView(this)
         wa.text = "WhatsApp: +972 598-158-638"
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
         wa.layoutDirection = View.LAYOUT_DIRECTION_LTR
         wa.setTextColor(0xFF1B8E3E.toInt())
         wa.typeface = Typeface.DEFAULT_BOLD
-        wa.setPadding(0, dp(4), 0, dp(16))
+        wa.setPadding(0, dp(4), 0, dp(8))
         wa.setOnClickListener {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/972598158638")))
@@ -219,11 +219,25 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "تعذر فتح واتساب", Toast.LENGTH_SHORT).show()
             }
         }
-        root.addView(wa, LinearLayout.LayoutParams(-1, -2))
+        content.addView(wa, LinearLayout.LayoutParams(-1, -2))
 
-        root.addView(button("＋ إضافة محرك", 1) { form(null) })
-        root.addView(button("⌕ البحث في السجلات", 0) { search() })
-        root.addView(button("عرض جميع السجلات", 0) { showRecords("") })
+        content.addView(MotorView(this), LinearLayout.LayoutParams(-1, dp(175)))
+
+        content.addView(button("＋ إضافة محرك", 1) { form(null) })
+        content.addView(button("⌕ البحث في السجلات", 0) { search() })
+        content.addView(button("عرض جميع السجلات", 0) { showRecords("") })
+
+        val parts = TextView(this)
+        parts.text = "أجزاء المحرك (محرك مفكك)"
+        parts.textSize = 20f
+        parts.gravity = Gravity.CENTER
+        parts.setTextColor(navy)
+        parts.typeface = Typeface.DEFAULT_BOLD
+        parts.setPadding(0, dp(20), 0, dp(10))
+        content.addView(parts, LinearLayout.LayoutParams(-1, -2))
+        content.addView(ExplodedView(this), LinearLayout.LayoutParams(-1, -2))
+        content.addView(View(this), LinearLayout.LayoutParams(-1, dp(16)))
+
         setContentView(root)
     }
 
