@@ -36,6 +36,8 @@ class MainActivity : Activity() {
     private val pale = 0xFFF3F6FA.toInt()
     private var printView: WebView? = null
     private var nameAnim: ValueAnimator? = null
+    private val reqExport = 101
+    private val reqImport = 102
 
     private val order = listOf(
         "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
@@ -226,6 +228,8 @@ class MainActivity : Activity() {
         content.addView(button("＋ إضافة محرك", 1) { form(null) })
         content.addView(button("⌕ البحث في السجلات", 0) { search() })
         content.addView(button("عرض جميع السجلات", 0) { showRecords("") })
+        content.addView(button("تصدير نسخة احتياطية (Excel)", 3) { startExport() })
+        content.addView(button("استيراد سجلات من ملف", 0) { startImport() })
 
         val parts = TextView(this)
         parts.text = "أجزاء المحرك (محرك مفكك)"
@@ -240,6 +244,187 @@ class MainActivity : Activity() {
 
         setContentView(root)
     }
+
+    // ---------- Export / Import ----------
+
+    private fun startExport() {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "text/csv"
+        i.putExtra(Intent.EXTRA_TITLE, "motors_backup_$stamp.csv")
+        try {
+            startActivityForResult(i, reqExport)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح شاشة الحفظ", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun startImport() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        try {
+            startActivityForResult(i, reqImport)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح شاشة اختيار الملف", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        if (requestCode == reqExport) doExport(uri)
+        else if (requestCode == reqImport) doImport(uri)
+    }
+
+    private fun csvCell(s: String): String {
+        val t = s.replace("\r", "")
+        return if (t.contains(",") || t.contains("\"") || t.contains("\n")) {
+            "\"" + t.replace("\"", "\"\"") + "\""
+        } else t
+    }
+
+    private fun doExport(uri: Uri) {
+        try {
+            val sb = StringBuilder()
+            sb.append("sep=,\r\n")
+            val header = ArrayList<String>()
+            header.add("الرقم")
+            order.forEach { header.add(lbl(it)) }
+            sb.append(header.joinToString(",") { csvCell(it) }).append("\r\n")
+            val recs = db.all("")
+            for (r in recs) {
+                val row = ArrayList<String>()
+                row.add(r.id.toString())
+                order.forEach { row.add(r.values[it] ?: "") }
+                sb.append(row.joinToString(",") { csvCell(it) }).append("\r\n")
+            }
+            contentResolver.openOutputStream(uri)?.use { os ->
+                os.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                os.write(sb.toString().toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "تم تصدير ${recs.size} سجل", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "فشل التصدير", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun parseCsv(text: String): List<List<String>> {
+        val rows = ArrayList<List<String>>()
+        var row = ArrayList<String>()
+        val cur = StringBuilder()
+        var inQ = false
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val ch = text[i]
+            if (inQ) {
+                if (ch == '"') {
+                    if (i + 1 < n && text[i + 1] == '"') {
+                        cur.append('"')
+                        i++
+                    } else {
+                        inQ = false
+                    }
+                } else {
+                    cur.append(ch)
+                }
+            } else {
+                if (ch == '"') {
+                    inQ = true
+                } else if (ch == ',') {
+                    row.add(cur.toString())
+                    cur.setLength(0)
+                } else if (ch == '\r') {
+                    // ignore
+                } else if (ch == '\n') {
+                    row.add(cur.toString())
+                    cur.setLength(0)
+                    rows.add(row)
+                    row = ArrayList()
+                } else {
+                    cur.append(ch)
+                }
+            }
+            i++
+        }
+        if (cur.isNotEmpty() || row.isNotEmpty()) {
+            row.add(cur.toString())
+            rows.add(row)
+        }
+        return rows
+    }
+
+    private fun dupKey(v: Map<String, String>): String =
+        (v["date"] ?: "") + "|" + (v["time"] ?: "") + "|" + (v["customer"] ?: "") + "|" + (v["power"] ?: "")
+
+    private fun doImport(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null) {
+                Toast.makeText(this, "تعذر قراءة الملف", Toast.LENGTH_LONG).show()
+                return
+            }
+            val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+            var rows = parseCsv(text)
+            if (rows.isNotEmpty() && rows[0].isNotEmpty() && rows[0][0].trim().lowercase().startsWith("sep=")) {
+                rows = rows.drop(1)
+            }
+            if (rows.size < 2) {
+                Toast.makeText(this, "الملف فارغ أو غير صالح", Toast.LENGTH_LONG).show()
+                return
+            }
+            val keyByLabel = HashMap<String, String>()
+            order.forEach { keyByLabel[lbl(it)] = it }
+            val colKeys = rows[0].map { keyByLabel[it.trim()] }
+            if (colKeys.all { it == null }) {
+                Toast.makeText(this, "تنسيق الملف غير معروف", Toast.LENGTH_LONG).show()
+                return
+            }
+            val seen = HashSet<String>()
+            db.all("").forEach { seen.add(dupKey(it.values)) }
+            val fresh = ArrayList<Map<String, String>>()
+            var skipped = 0
+            for (ri in 1 until rows.size) {
+                val row = rows[ri]
+                val m = HashMap<String, String>()
+                for (ci in row.indices) {
+                    if (ci < colKeys.size) {
+                        val k = colKeys[ci]
+                        if (k != null) m[k] = row[ci].trim()
+                    }
+                }
+                if ((m["customer"] ?: "").isBlank()) continue
+                val dk = dupKey(m)
+                if (seen.contains(dk)) {
+                    skipped++
+                } else {
+                    seen.add(dk)
+                    fresh.add(m)
+                }
+            }
+            if (fresh.isEmpty()) {
+                Toast.makeText(this, "لا توجد سجلات جديدة (المكررة: $skipped)", Toast.LENGTH_LONG).show()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("استيراد سجلات")
+                .setMessage("سيتم إضافة ${fresh.size} سجل جديد وتخطي $skipped سجل مكرر.\nهل تريد المتابعة؟")
+                .setNegativeButton("إلغاء", null)
+                .setPositiveButton("استيراد") { _, _ ->
+                    for (m in fresh) db.save(m, null)
+                    Toast.makeText(this, "تم استيراد ${fresh.size} سجل", Toast.LENGTH_LONG).show()
+                    showRecords("")
+                }
+                .show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "فشل الاستيراد", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // ---------- Pages ----------
 
     private fun scrollPage(title: String): Pair<LinearLayout, LinearLayout> {
         val root = base(title)
@@ -397,13 +582,19 @@ class MainActivity : Activity() {
                 rows.append("<tr><td class='k'>" + esc(lbl(k)) + "</td><td>" + vv + "</td></tr>")
             }
         }
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val css = "body{font-family:sans-serif;font-size:15px;padding:12px}" +
             "h2{text-align:center;color:#203D63}" +
+            ".hdr{direction:ltr;text-align:center;font-weight:bold;color:#203D63;border-bottom:2px solid #203D63;padding-bottom:6px;margin-bottom:6px}" +
+            ".dt{text-align:center;font-size:12px;color:#555}" +
             "table{width:100%;border-collapse:collapse}" +
             "td{border:1px solid #888;padding:6px 8px}" +
             "td.k{background:#EEF2F7;width:38%;font-weight:bold}"
         return "<html dir='rtl' lang='ar'><head><meta charset='UTF-8'><style>" + css +
-            "</style></head><body><h2>سجل محرك كهربائي</h2><table>" + rows.toString() + "</table></body></html>"
+            "</style></head><body>" +
+            "<div class='hdr'>Ata Al-Khateeb &nbsp;|&nbsp; 0598-158-638 &nbsp;|&nbsp; WhatsApp: +972 598-158-638</div>" +
+            "<div class='dt'>تاريخ الطباعة: " + today + "</div>" +
+            "<h2>سجل محرك كهربائي</h2><table>" + rows.toString() + "</table></body></html>"
     }
 
     private fun printHtml(html: String) {
@@ -426,242 +617,4 @@ class MainActivity : Activity() {
         (20..200 step 5).map { String.format(Locale.US, "%.2f", it / 100.0) }
 
     private fun form(id: Long?) {
-        val existing: Map<String, String> = if (id == null) emptyMap() else (db.get(id)?.values ?: emptyMap())
-        val (root, content) = scrollPage(if (id == null) "إضافة محرك جديد" else "تعديل بيانات المحرك")
-        val inputs = linkedMapOf<String, EditText>()
-        val wireFields = mutableListOf<EditText>()
-        val wireBox = LinearLayout(this)
-        wireBox.orientation = LinearLayout.VERTICAL
-        wireBox.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        var pendingWires: List<String> = (existing["wire_size"] ?: "").split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
-
-        val combos = mapOf(
-            "power" to powerOptions(),
-            "voltage" to listOf("220/380", "380/660"),
-            "function" to listOf(
-                "مضخة ماء خارجية", "مضخة ماء غاطس", "محرك ونش بدون بريك",
-                "محرك ونش مع بريك دي سي", "محرك ونش مع بريك اي سي 3 فاز",
-                "محرك منجل كبير", "محرك منجل صغير"
-            ),
-            "maker" to listOf("ألماني", "تركي", "صيني", "إيطالي", "إسرائيلي", "سويدي", "هندي"),
-            "speed" to listOf("2800 — 2 قطب", "1400 — 4 قطب", "900 — 6 قطب", "750 — 8 قطب", "600 — 10 قطب", "500 — 12 قطب", "428 — 14 قطب", "375 — 16 قطب", "333 — 18 قطب", "300 — 20 قطب"),
-            "ext_conn" to listOf("دلتا Δ", "ستار Y", "ستار دلتا Y/Δ"),
-            "int_conn" to listOf("توالي", "توازي", "توالي توازي"),
-            "connections" to (6..36 step 3).map { it.toString() },
-            "step_type" to listOf("درج", "عادي"),
-            "step_value" to (2..31).map { "1-$it" },
-            "winding" to listOf("ملف 1 مجرى عادي", "ملف 1 مجرى مقسوم", "ملفين في المجرى"),
-            "slots" to (6..96 step 3).map { it.toString() },
-            "burn_cause" to listOf("حمل زائد", "قصر بين اللفات", "انقطاع فاز", "رطوبة", "تعطل بيرين", "جهد غير مناسب")
-        )
-
-        fun rebuildWires(count: Int) {
-            val old: List<String> = if (wireFields.isNotEmpty()) wireFields.map { it.text.toString() } else pendingWires
-            pendingWires = emptyList()
-            wireBox.removeAllViews()
-            wireFields.clear()
-            val n = if (count < 0) 0 else if (count > 60) 60 else count
-            val opts = db.options("wire_size", wireDefaults())
-            var row: LinearLayout? = null
-            for (i in 0 until n) {
-                if (i % 3 == 0) {
-                    val r = LinearLayout(this)
-                    r.orientation = LinearLayout.HORIZONTAL
-                    r.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                    wireBox.addView(r, LinearLayout.LayoutParams(-1, -2))
-                    row = r
-                }
-                val f = makeCombo("wire_size", opts, "قياس السلك رقم ${i + 1}")
-                f.hint = "${i + 1}"
-                f.setText(if (i < old.size) old[i] else "")
-                f.textSize = 15f
-                f.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                row?.addView(f, cellLp())
-                wireFields.add(f)
-            }
-            val rem = n % 3
-            if (rem != 0) {
-                for (j in 0 until (3 - rem)) {
-                    row?.addView(View(this), cellLp())
-                }
-            }
-        }
-
-        order.forEach { key ->
-            if (key == "wire_pct" || key == "wire_total") return@forEach
-
-            if (key == "wire_weight") {
-                val head = LinearLayout(this)
-                head.orientation = LinearLayout.HORIZONTAL
-                head.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                for (t in listOf(lbl("wire_weight"), lbl("wire_pct"), lbl("wire_total"))) {
-                    val tv = TextView(this)
-                    tv.text = t
-                    tv.textSize = 13f
-                    tv.setTextColor(navy)
-                    tv.setPadding(dp(3), dp(8), dp(3), dp(3))
-                    head.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
-                }
-                content.addView(head)
-
-                val wEdit = EditText(this)
-                wEdit.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                wEdit.setText(existing["wire_weight"] ?: "")
-                wEdit.textSize = 16f
-                wEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
-
-                val pctOptions = (5..20).map { "$it%" }
-                val pEdit = makeCombo("wire_pct", pctOptions, lbl("wire_pct"))
-                pEdit.setText(existing["wire_pct"] ?: "")
-                pEdit.textSize = 16f
-                pEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
-
-                val tEdit = EditText(this)
-                tEdit.isFocusable = false
-                tEdit.isFocusableInTouchMode = false
-                tEdit.isCursorVisible = false
-                tEdit.setText(existing["wire_total"] ?: "")
-                tEdit.textSize = 16f
-                tEdit.layoutDirection = View.LAYOUT_DIRECTION_RTL
-
-                fun updateTotal() {
-                    val w = wEdit.text.toString().trim().toDoubleOrNull()
-                    val p = pEdit.text.toString().replace("%", "").trim().toDoubleOrNull()
-                    if (w != null && p != null) {
-                        val r = Math.round(w * (1 + p / 100.0) * 100.0) / 100.0
-                        tEdit.setText(if (r % 1.0 == 0.0) r.toInt().toString() else String.format(Locale.US, "%.2f", r))
-                    } else {
-                        tEdit.setText("")
-                    }
-                }
-                val tw = object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateTotal() }
-                    override fun afterTextChanged(s: Editable?) {}
-                }
-                wEdit.addTextChangedListener(tw)
-                pEdit.addTextChangedListener(tw)
-
-                val wRow = LinearLayout(this)
-                wRow.orientation = LinearLayout.HORIZONTAL
-                wRow.layoutDirection = View.LAYOUT_DIRECTION_RTL
-                wRow.addView(wEdit, cellLp())
-                wRow.addView(pEdit, cellLp())
-                wRow.addView(tEdit, cellLp())
-                content.addView(wRow, LinearLayout.LayoutParams(-1, -2))
-
-                inputs["wire_weight"] = wEdit
-                inputs["wire_pct"] = pEdit
-                inputs["wire_total"] = tEdit
-                return@forEach
-            }
-
-            val label = TextView(this).apply {
-                text = lbl(key); textSize = 15f; setTextColor(navy)
-                setPadding(0, dp(8), 0, dp(3))
-            }
-            content.addView(label)
-            if (key == "wire_size") {
-                content.addView(wireBox, LinearLayout.LayoutParams(-1, -2))
-                return@forEach
-            }
-            val value = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                else if (id == null && key == "time") timeFmt().format(Date())
-                else existing[key] ?: ""
-            val edit: EditText = if (key == "date") {
-                makeDateField()
-            } else if (key == "time") {
-                makeTimeField()
-            } else if (key == "customer") {
-                makeCombo("customer", customerNames(), lbl("customer"), true)
-            } else if (combos.containsKey(key)) {
-                makeCombo(key, db.options(key, combos[key]!!))
-            } else {
-                EditText(this).apply {
-                    if (key == "notes") { minLines = 3; gravity = Gravity.TOP }
-                    if (key in listOf("turns", "wires", "net_turns")) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                }
-            }
-            edit.setText(value)
-            edit.textSize = 16f
-            edit.layoutDirection = View.LAYOUT_DIRECTION_RTL
-            content.addView(edit, LinearLayout.LayoutParams(-1, dp(if (key == "notes") 110 else 50)))
-            inputs[key] = edit
-        }
-
-        val turns = inputs["turns"]!!
-        val wires = inputs["wires"]!!
-        val net = inputs["net_turns"]!!
-        turns.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val t = s?.toString()?.toDoubleOrNull()
-                val w = wires.text.toString().toDoubleOrNull()
-                if (t != null && w != null && w > 0) {
-                    val result = t / w
-                    net.setText(if (result % 1.0 == 0.0) result.toInt().toString() else String.format(Locale.US, "%.2f", result))
-                }
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        wires.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val t = turns.text.toString().toDoubleOrNull()
-                val w = s?.toString()?.toDoubleOrNull()
-                if (t != null && w != null && w > 0) {
-                    val result = t / w
-                    net.setText(if (result % 1.0 == 0.0) result.toInt().toString() else String.format(Locale.US, "%.2f", result))
-                } else if (s.isNullOrBlank()) net.setText("")
-                rebuildWires(s?.toString()?.trim()?.toIntOrNull() ?: 0)
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        rebuildWires(wires.text.toString().trim().toIntOrNull() ?: pendingWires.size)
-
-        fun collect(): Map<String, String> {
-            val vals = HashMap<String, String>()
-            for ((k, v) in inputs) vals[k] = v.text.toString().trim()
-            vals["wire_size"] = wireFields.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.joinToString(" / ")
-            return vals
-        }
-
-        fun doSave() {
-            val vals = collect()
-            if (vals["customer"].isNullOrBlank()) {
-                Toast.makeText(this, "الرجاء إدخال اسم الزبون", Toast.LENGTH_LONG).show()
-                return
-            }
-            db.save(vals, id)
-            for (k in listOf("maker", "function")) {
-                val v = vals[k] ?: ""
-                if (v.isNotEmpty()) {
-                    val cv = ContentValues()
-                    cv.put("field", k)
-                    cv.put("value", v)
-                    db.writableDatabase.insertWithOnConflict("options", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
-                }
-            }
-            Toast.makeText(this, "تم حفظ البيانات", Toast.LENGTH_SHORT).show()
-            showRecords("")
-        }
-
-        val bar = newBar()
-        addBarButton(bar, "رجوع", 0) { home() }
-        addBarButton(bar, "طباعة", 3) { printHtml(recordHtml(collect())) }
-        addBarButton(bar, "حفظ", 1) { doSave() }
-        root.addView(bar, 0)
-        setContentView(root)
-    }
-
-    private fun powerOptions(): List<String> {
-        val hp = listOf("1/4" to "0.18", "1/2" to "0.37", "3/4" to "0.55", "1" to "0.75", "1.5" to "1.1",
-            "2" to "1.5", "3" to "2.2", "4" to "3", "5" to "3.7", "5.5" to "4", "7.5" to "5.5",
-            "10" to "7.5", "12.5" to "9.2", "15" to "11", "20" to "15", "25" to "18.5",
-            "30" to "22", "40" to "30", "50" to "37", "60" to "45", "75" to "55", "100" to "75",
-            "125" to "90", "150" to "110", "175" to "132", "200" to "150", "225" to "168",
-            "250" to "186", "275" to "205", "300" to "224", "325" to "242", "350" to "261",
-            "375" to "280", "400" to "298", "425" to "317", "450" to "336", "475" to "354", "500" to "373")
-        return hp.map { "${it.first} HP — ${it.second} KW" }
-    }
-}
+        val existing: Map
