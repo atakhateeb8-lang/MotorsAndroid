@@ -104,21 +104,31 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun makeCombo(key: String, options: List<String>): AutoCompleteTextView {
-        val view = AutoCompleteTextView(this)
-        val ad = ArrayAdapter<String>(this, android.R.layout.simple_dropdown_item_1line, options)
-        view.setAdapter(ad)
-        view.threshold = 0
-        view.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
+    private fun makeCombo(key: String, options: List<String>): EditText {
+        val view = EditText(this)
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        view.isCursorVisible = false
+        view.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.arrow_down_float, 0, 0, 0)
         view.setOnClickListener {
-            ad.filter.filter(null)
-            view.showDropDown()
-        }
-        view.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                ad.filter.filter(null)
-                view.showDropDown()
-            }
+            val items = (options + "✎ كتابة قيمة أخرى...").toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle(db.label(key))
+                .setItems(items) { _, which ->
+                    if (which == options.size) {
+                        val input = EditText(this)
+                        input.setText(view.text.toString())
+                        AlertDialog.Builder(this)
+                            .setTitle(db.label(key))
+                            .setView(input)
+                            .setPositiveButton("موافق") { _, _ -> view.setText(input.text.toString().trim()) }
+                            .setNegativeButton("إلغاء", null)
+                            .show()
+                    } else {
+                        view.setText(options[which])
+                    }
+                }
+                .show()
         }
         return view
     }
