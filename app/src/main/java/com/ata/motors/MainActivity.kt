@@ -15,7 +15,6 @@ import java.util.Locale
 class MainActivity : Activity() {
     private lateinit var db: Db
     private val navy = 0xFF203D63.toInt()
-    private val blue = 0xFF315B91.toInt()
     private val pale = 0xFFF3F6FA.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,6 +104,25 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun makeCombo(key: String, options: List<String>): AutoCompleteTextView {
+        val view = AutoCompleteTextView(this)
+        val ad = ArrayAdapter<String>(this, android.R.layout.simple_dropdown_item_1line, options)
+        view.setAdapter(ad)
+        view.threshold = 0
+        view.setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
+        view.setOnClickListener {
+            ad.filter.filter(null)
+            view.showDropDown()
+        }
+        view.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                ad.filter.filter(null)
+                view.showDropDown()
+            }
+        }
+        return view
+    }
+
     private fun form(id: Long?) {
         val existing: Map<String, String> = if (id == null) emptyMap() else (db.get(id)?.values ?: emptyMap())
         val (root, content) = scrollPage(if (id == null) "إضافة محرك جديد" else "تعديل بيانات المحرك")
@@ -144,19 +162,7 @@ class MainActivity : Activity() {
                 else if (id == null && key == "time") SimpleDateFormat("hh:mm a", Locale("ar")).format(Date())
                 else existing[key] ?: ""
             val edit: EditText = if (combos.containsKey(key)) {
-                                AutoCompleteTextView(this).apply {
-                    setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line,
-                        db.options(key, combos[key]!!)))
-                    threshold = 0
-                    setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
-                    setOnClickListener {
-                        (adapter as? ArrayAdapter<*>)?.filter?.filter(null) { showDropDown() }
-                    }
-                    setOnFocusChangeListener { _, hasFocus ->
-                        if (hasFocus) (adapter as? ArrayAdapter<*>)?.filter?.filter(null) { post { showDropDown() } }
-                    }
-                }
-                }
+                makeCombo(key, db.options(key, combos[key]!!))
             } else {
                 EditText(this).apply {
                     if (key == "notes") { minLines = 3; gravity = Gravity.TOP }
