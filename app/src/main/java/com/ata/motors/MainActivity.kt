@@ -144,10 +144,18 @@ class MainActivity : Activity() {
                 else if (id == null && key == "time") SimpleDateFormat("hh:mm a", Locale("ar")).format(Date())
                 else existing[key] ?: ""
             val edit: EditText = if (combos.containsKey(key)) {
-                AutoCompleteTextView(this).apply {
+                                AutoCompleteTextView(this).apply {
                     setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line,
                         db.options(key, combos[key]!!)))
                     threshold = 0
+                    setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
+                    setOnClickListener {
+                        (adapter as? ArrayAdapter<*>)?.filter?.filter(null) { showDropDown() }
+                    }
+                    setOnFocusChangeListener { _, hasFocus ->
+                        if (hasFocus) (adapter as? ArrayAdapter<*>)?.filter?.filter(null) { post { showDropDown() } }
+                    }
+                }
                 }
             } else {
                 EditText(this).apply {
