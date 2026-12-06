@@ -4,11 +4,14 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.app.Dialog
 import android.app.TimePickerDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -36,23 +39,26 @@ class MainActivity : Activity() {
     private val pale = 0xFFF3F6FA.toInt()
     private var printView: WebView? = null
     private var nameAnim: ValueAnimator? = null
+    private var dimBmp: Bitmap? = null
     private val reqExport = 101
     private val reqImport = 102
 
     private val order = listOf(
-        "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
+        "date", "time", "power", "amps", "customer", "voltage", "function", "speed", "maker",
         "ext_conn", "int_conn", "connections", "turns", "wires", "net_turns", "wire_size",
-        "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
+        "wire_area", "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
         "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
     )
 
     private val labelMap = mapOf(
         "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة (HP / KW)",
+        "amps" to "الأمبير (A)",
         "customer" to "اسم الزبون", "voltage" to "الفولت", "function" to "وظيفة المحرك",
         "speed" to "السرعة", "maker" to "الشركة المصنعة", "ext_conn" to "التوصيل الخارجي",
         "int_conn" to "التوصيل الداخلي", "connections" to "عدد الوصلات في جميع المحرك",
         "turns" to "عدد اللفات", "net_turns" to "عدد اللفات الصافي",
         "wires" to "عدد الأسلاك", "wire_size" to "قياسات الأسلاك",
+        "wire_area" to "مساحة المقطع الكلية (mm²)",
         "step_type" to "نوع الخطوة", "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
         "sheet_len" to "طول الصاج (Cm)", "sheet_dia" to "قطر الصاج (Cm)",
         "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (Kg)",
@@ -160,6 +166,122 @@ class MainActivity : Activity() {
         return lp
     }
 
+    // ---------- helpers: names, amps, wire area ----------
+
+    private fun custKey(s: String): String = s.trim().lowercase()
+
+    private fun parseNum(s: String): Double? {
+        val m = Regex("[0-9]+(?:[.,][0-9]+)?").find(s) ?: return null
+        return m.value.replace(',', '.').toDoubleOrNull()
+    }
+
+    private fun parseKw(s: String): Double? {
+        val t = s.trim()
+        if (t.isEmpty()) return null
+        val kw = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*KW", RegexOption.IGNORE_CASE).find(t)
+        if (kw != null) return kw.groupValues[1].replace(',', '.').toDoubleOrNull()
+        val hp = Regex("([0-9]+(?:[.,][0-9]+)?(?:/[0-9]+)?)\\s*HP", RegexOption.IGNORE_CASE).find(t)
+        if (hp != null) {
+            val g = hp.groupValues[1].replace(',', '.')
+            var v: Double? = null
+            if (g.contains("/")) {
+                val p = g.split("/")
+                val a = p[0].toDoubleOrNull()
+                val b = p[1].toDoubleOrNull()
+                if (a != null && b != null && b != 0.0) v = a / b
+            } else {
+                v = g.toDoubleOrNull()
+            }
+            return if (v != null) v * 0.746 else null
+        }
+        return null
+    }
+
+    private fun calcAmps(kw: Double): Double {
+        val pe: Pair<Double, Double> = when {
+            kw < 1.0 -> Pair(0.75, 0.72)
+            kw < 3.0 -> Pair(0.80, 0.80)
+            kw < 7.6 -> Pair(0.85, 0.88)
+            kw < 22.0 -> Pair(0.86, 0.90)
+            else -> Pair(0.88, 0.92)
+        }
+        return kw * 1000.0 / (Math.sqrt(3.0) * 380.0 * pe.first * pe.second)
+    }
+
+    private fun wireArea(list: List<String>): Double {
+        var total = 0.0
+        for (s in list) {
+            val d = parseNum(s)
+            if (d != null) total += Math.PI * d * d / 4.0
+        }
+        return total
+    }
+
+    private fun makeReadOnly(): EditText {
+        val e = EditText(this)
+        e.isFocusable = false
+        e.isFocusableInTouchMode = false
+        e.isCursorVisible = false
+        e.setTextColor(navy)
+        e.typeface = Typeface.DEFAULT_BOLD
+        return e
+    }
+
+    // ---------- dimensions picture ----------
+
+    private fun getDimBitmap(): Bitmap? {
+        if (dimBmp != null) return dimBmp
+        val names = listOf("motor_dimensions.jpg", "motor_dimensions.jpeg", "motor_dimensions.png", "motor_dimensions.webp")
+        for (n in names) {
+            try {
+                val bounds = BitmapFactory.Options()
+                bounds.inJustDecodeBounds = true
+                assets.open(n).use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 2600 || bounds.outHeight / sample > 2600) sample *= 2
+                val opts = BitmapFactory.Options()
+                opts.inSampleSize = sample
+                val bmp = assets.open(n).use { BitmapFactory.decodeStream(it, null, opts) }
+                if (bmp != null) {
+                    dimBmp = bmp
+                    return bmp
+                }
+            } catch (e: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun showImageViewer() {
+        val bmp = getDimBitmap() ?: return
+        val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(0xFF000000.toInt())
+        val zoom = ZoomImageView(this)
+        zoom.setImageBitmap(bmp)
+        frame.addView(zoom, FrameLayout.LayoutParams(-1, -1))
+        val hint = TextView(this)
+        hint.text = "اقرص بإصبعين أو اضغط مرتين للتكبير"
+        hint.setTextColor(0xFFFFFFFF.toInt())
+        hint.textSize = 13f
+        hint.gravity = Gravity.CENTER
+        hint.setPadding(0, 0, 0, dp(24))
+        frame.addView(hint, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val close = Button(this)
+        close.text = "✕ إغلاق"
+        close.isAllCaps = false
+        close.textSize = 15f
+        styleButton(close, 2)
+        close.setOnClickListener { dlg.dismiss() }
+        val lp = FrameLayout.LayoutParams(dp(110), dp(48), Gravity.TOP or Gravity.END)
+        lp.setMargins(dp(12), dp(36), dp(12), 0)
+        frame.addView(close, lp)
+        dlg.setContentView(frame)
+        dlg.show()
+    }
+
+    // ---------- home ----------
+
     private fun home() {
         nameAnim?.cancel()
         val (root, content) = scrollPage("تسجيل بيانات المحركات الكهربائية")
@@ -225,27 +347,43 @@ class MainActivity : Activity() {
 
         content.addView(MotorView(this), LinearLayout.LayoutParams(-1, dp(175)))
 
-        content.addView(button("＋ إضافة محرك", 1) { form(null) })
+        content.addView(button("＋ إضافة محرك", 1) { form(null, null) })
         content.addView(button("⌕ البحث في السجلات", 0) { search() })
         content.addView(button("عرض جميع السجلات", 0) { showRecords("") })
         content.addView(button("تصدير نسخة احتياطية (Excel)", 3) { startExport() })
         content.addView(button("استيراد سجلات من ملف", 0) { startImport() })
 
-        val parts = TextView(this)
-        parts.text = "أجزاء المحرك (محرك مفكك)"
-        parts.textSize = 20f
-        parts.gravity = Gravity.CENTER
-        parts.setTextColor(navy)
-        parts.typeface = Typeface.DEFAULT_BOLD
-        parts.setPadding(0, dp(20), 0, dp(10))
-        content.addView(parts, LinearLayout.LayoutParams(-1, -2))
-        content.addView(ExplodedView(this), LinearLayout.LayoutParams(-1, -2))
+        val dimTitle = TextView(this)
+        dimTitle.text = "أبعاد المحركات (اضغط على الصورة للتكبير)"
+        dimTitle.textSize = 19f
+        dimTitle.gravity = Gravity.CENTER
+        dimTitle.setTextColor(navy)
+        dimTitle.typeface = Typeface.DEFAULT_BOLD
+        dimTitle.setPadding(0, dp(20), 0, dp(10))
+        content.addView(dimTitle, LinearLayout.LayoutParams(-1, -2))
+
+        val bmp = getDimBitmap()
+        if (bmp != null) {
+            val iv = ImageView(this)
+            iv.adjustViewBounds = true
+            iv.maxHeight = dp(380)
+            iv.scaleType = ImageView.ScaleType.FIT_CENTER
+            iv.setBackgroundColor(0xFFFFFFFF.toInt())
+            iv.setImageBitmap(bmp)
+            iv.setOnClickListener { showImageViewer() }
+            content.addView(iv, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            val ph = TextView(this)
+            ph.text = "ستظهر صورة أبعاد المحركات هنا بعد إضافتها"
+            ph.textSize = 15f
+            ph.gravity = Gravity.CENTER
+            ph.setPadding(0, dp(20), 0, dp(20))
+            content.addView(ph, LinearLayout.LayoutParams(-1, -2))
+        }
         content.addView(View(this), LinearLayout.LayoutParams(-1, dp(16)))
 
         setContentView(root)
-    }
-
-    // ---------- Export / Import ----------
+    }    // ---------- Export / Import ----------
 
     private fun startExport() {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -448,34 +586,57 @@ class MainActivity : Activity() {
     }
 
     private fun showRecords(query: String) {
-        val (root, content) = scrollPage("سجلات المحركات")
+        val (root, content) = scrollPage("سجلات الزبائن")
         val topBar = newBar()
         addBarButton(topBar, "رجوع", 0) { search() }
         root.addView(topBar, 0)
-        val records = db.all(query)
-        if (records.isEmpty()) {
+
+        val everyone = HashMap<String, MutableList<MotorRecord>>()
+        for (r in db.all("")) {
+            val k = custKey(r.values["customer"] ?: "")
+            everyone.getOrPut(k) { ArrayList() }.add(r)
+        }
+        val groups = LinkedHashMap<String, MutableList<MotorRecord>>()
+        for (r in db.all(query)) {
+            val k = custKey(r.values["customer"] ?: "")
+            groups.getOrPut(k) { ArrayList() }.add(r)
+        }
+        if (groups.isEmpty()) {
             content.addView(TextView(this).apply { text = "لا توجد سجلات مطابقة"; textSize = 17f; gravity = Gravity.CENTER })
         }
-        records.forEach { r ->
+        var n = 0
+        for ((k, list) in groups) {
+            n++
+            val name = (list[0].values["customer"] ?: "").trim()
+            val all: MutableList<MotorRecord> = everyone[k] ?: ArrayList<MotorRecord>()
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
                 setBackgroundColor(0xFFFFFFFF.toInt())
             }
-            val d = r.values
-            val nameView = TextView(this).apply {
-                text = "${r.id}. ${d["customer"] ?: ""}"; textSize = 18f; setTextColor(navy)
-                setPadding(0, dp(6), 0, dp(6))
-                setOnClickListener { form(r.id) }
-            }
-            card.addView(nameView)
+            val title = TextView(this)
+            title.text = "$n. $name"
+            title.textSize = 18f
+            title.setTextColor(navy)
+            title.typeface = Typeface.DEFAULT_BOLD
+            title.setPadding(0, dp(6), 0, dp(2))
+            title.setOnClickListener { customerPage(name, query) }
+            card.addView(title)
+            val sub = TextView(this)
+            sub.text = "عدد المحركات: ${all.size}"
+            sub.textSize = 14f
+            sub.setPadding(0, 0, 0, dp(6))
+            card.addView(sub)
             val row = newBar()
-            addBarButton(row, "فتح / تعديل", 0) { form(r.id) }
-            addBarButton(row, "طباعة", 3) { printHtml(recordHtml(r.values)) }
+            addBarButton(row, "فتح", 0) { customerPage(name, query) }
+            addBarButton(row, "＋ محرك", 1) { form(null, name) }
             addBarButton(row, "حذف", 2) {
                 AlertDialog.Builder(this@MainActivity).setTitle("تأكيد الحذف")
-                    .setMessage("هل تريد حذف سجل المحرك رقم ${r.id}؟")
+                    .setMessage("سيتم حذف الزبون $name وجميع محركاته (${all.size}).\nهل تريد المتابعة؟")
                     .setNegativeButton("إلغاء", null)
-                    .setPositiveButton("حذف") { _, _ -> db.delete(r.id); showRecords(query) }.show()
+                    .setPositiveButton("حذف") { _, _ ->
+                        for (x in all) { db.delete(x.id) }
+                        showRecords(query)
+                    }.show()
             }
             card.addView(row)
             val lp = LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(10)
@@ -484,7 +645,63 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun makeCombo(key: String, options: List<String>, title: String = lbl(key), otherFirst: Boolean = false): EditText {
+    private fun customerPage(name: String, backQuery: String) {
+        val key = custKey(name)
+        val (root, content) = scrollPage(name)
+        val topBar = newBar()
+        addBarButton(topBar, "رجوع", 0) { showRecords(backQuery) }
+        addBarButton(topBar, "＋ محرك", 1) { form(null, name) }
+        root.addView(topBar, 0)
+
+        val motors = db.all("").filter { custKey(it.values["customer"] ?: "") == key }.sortedBy { it.id }
+        val count = TextView(this)
+        count.text = "عدد المحركات: ${motors.size}"
+        count.textSize = 16f
+        count.gravity = Gravity.CENTER
+        count.setPadding(0, 0, 0, dp(8))
+        content.addView(count)
+        if (motors.isEmpty()) {
+            content.addView(TextView(this).apply { text = "لا توجد محركات"; textSize = 17f; gravity = Gravity.CENTER })
+        }
+        motors.forEachIndexed { idx, r ->
+            val d = r.values
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
+                setBackgroundColor(0xFFFFFFFF.toInt())
+            }
+            val t = TextView(this)
+            t.text = "محرك ${idx + 1}"
+            t.textSize = 18f
+            t.setTextColor(navy)
+            t.typeface = Typeface.DEFAULT_BOLD
+            t.setPadding(0, dp(6), 0, dp(2))
+            t.setOnClickListener { form(r.id, null) }
+            card.addView(t)
+            val ampText = if ((d["amps"] ?: "").isNotBlank()) (d["amps"] ?: "") + " A" else ""
+            val info = listOf(d["date"] ?: "", d["power"] ?: "", ampText).filter { it.isNotBlank() }.joinToString("   |   ")
+            val s = TextView(this)
+            s.text = info
+            s.textSize = 14f
+            s.setPadding(0, 0, 0, dp(6))
+            card.addView(s)
+            val row = newBar()
+            addBarButton(row, "فتح / تعديل", 0) { form(r.id, null) }
+            addBarButton(row, "طباعة", 3) { printHtml(recordHtml(r.values)) }
+            addBarButton(row, "حذف", 2) {
+                AlertDialog.Builder(this@MainActivity).setTitle("تأكيد الحذف")
+                    .setMessage("هل تريد حذف محرك ${idx + 1} للزبون $name؟")
+                    .setNegativeButton("إلغاء", null)
+                    .setPositiveButton("حذف") { _, _ ->
+                        db.delete(r.id)
+                        if (motors.size <= 1) showRecords(backQuery) else customerPage(name, backQuery)
+                    }.show()
+            }
+            card.addView(row)
+            val lp = LinearLayout.LayoutParams(-1, -2); lp.bottomMargin = dp(10)
+            content.addView(card, lp)
+        }
+        setContentView(root)
+    }    private fun makeCombo(key: String, options: List<String>, title: String = lbl(key), otherFirst: Boolean = false): EditText {
         val view = EditText(this)
         view.isFocusable = false
         view.isFocusableInTouchMode = false
@@ -614,9 +831,9 @@ class MainActivity : Activity() {
     }
 
     private fun wireDefaults(): List<String> =
-    
         (20..200 step 5).map { String.format(Locale.US, "%.2f", it / 100.0) }
-            private fun form(id: Long?) {
+
+    private fun form(id: Long?, preset: String?) {
         val existing: Map<String, String> = if (id == null) emptyMap() else (db.get(id)?.values ?: emptyMap())
         val (root, content) = scrollPage(if (id == null) "إضافة محرك جديد" else "تعديل بيانات المحرك")
         val inputs = linkedMapOf<String, EditText>()
@@ -625,6 +842,7 @@ class MainActivity : Activity() {
         wireBox.orientation = LinearLayout.VERTICAL
         wireBox.layoutDirection = View.LAYOUT_DIRECTION_RTL
         var pendingWires: List<String> = (existing["wire_size"] ?: "").split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
+        var areaEdit: EditText? = null
 
         val combos = mapOf(
             "power" to powerOptions(),
@@ -646,12 +864,18 @@ class MainActivity : Activity() {
             "burn_cause" to listOf("حمل زائد", "قصر بين اللفات", "انقطاع فاز", "رطوبة", "تعطل بيرين", "جهد غير مناسب")
         )
 
-        fun rebuildWires(count: Int) {
+        fun updateArea() {
+            val e = areaEdit ?: return
+            val a = wireArea(wireFields.map { it.text.toString() })
+            e.setText(if (a > 0.0) String.format(Locale.US, "%.2f", a) else "")
+        }
+
+        fun rebuildWires(cnt: Int) {
             val old: List<String> = if (wireFields.isNotEmpty()) wireFields.map { it.text.toString() } else pendingWires
             pendingWires = emptyList()
             wireBox.removeAllViews()
             wireFields.clear()
-            val n = if (count < 0) 0 else if (count > 60) 60 else count
+            val n = if (cnt < 0) 0 else if (cnt > 60) 60 else cnt
             val opts = db.options("wire_size", wireDefaults())
             var row: LinearLayout? = null
             for (i in 0 until n) {
@@ -664,9 +888,14 @@ class MainActivity : Activity() {
                 }
                 val f = makeCombo("wire_size", opts, "قياس السلك رقم ${i + 1}")
                 f.hint = "${i + 1}"
-                f.setText(if (i < old.size) old[i] else "")
                 f.textSize = 15f
                 f.layoutDirection = View.LAYOUT_DIRECTION_RTL
+                f.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateArea() }
+                    override fun afterTextChanged(s: Editable?) {}
+                })
+                f.setText(if (i < old.size) old[i] else "")
                 row?.addView(f, cellLp())
                 wireFields.add(f)
             }
@@ -676,6 +905,7 @@ class MainActivity : Activity() {
                     row?.addView(View(this), cellLp())
                 }
             }
+            updateArea()
         }
 
         order.forEach { key ->
@@ -758,11 +988,16 @@ class MainActivity : Activity() {
             }
             val value = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 else if (id == null && key == "time") timeFmt().format(Date())
+                else if (id == null && key == "customer" && preset != null) preset
                 else existing[key] ?: ""
             val edit: EditText = if (key == "date") {
                 makeDateField()
             } else if (key == "time") {
                 makeTimeField()
+            } else if (key == "amps" || key == "wire_area") {
+                val ro = makeReadOnly()
+                if (key == "wire_area") areaEdit = ro
+                ro
             } else if (key == "customer") {
                 makeCombo("customer", customerNames(), lbl("customer"), true)
             } else if (combos.containsKey(key)) {
@@ -808,9 +1043,23 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        val powerEdit = inputs["power"]!!
+        val ampsEdit = inputs["amps"]!!
+        fun updateAmps() {
+            val kw = parseKw(powerEdit.text.toString())
+            ampsEdit.setText(if (kw != null && kw > 0.0) String.format(Locale.US, "%.1f", calcAmps(kw)) else "")
+        }
+        powerEdit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateAmps() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        updateAmps()
+
         rebuildWires(wires.text.toString().trim().toIntOrNull() ?: pendingWires.size)
 
-        fun collect(): Map<String, String> {
+        fun collect(): HashMap<String, String> {
             val vals = HashMap<String, String>()
             for ((k, v) in inputs) vals[k] = v.text.toString().trim()
             vals["wire_size"] = wireFields.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.joinToString(" / ")
@@ -819,10 +1068,14 @@ class MainActivity : Activity() {
 
         fun doSave() {
             val vals = collect()
-            if (vals["customer"].isNullOrBlank()) {
+            val typed = (vals["customer"] ?: "").trim()
+            if (typed.isEmpty()) {
                 Toast.makeText(this, "الرجاء إدخال اسم الزبون", Toast.LENGTH_LONG).show()
                 return
             }
+            val canon = customerNames().firstOrNull { custKey(it) == custKey(typed) }
+            val finalName = canon ?: typed
+            vals["customer"] = finalName
             db.save(vals, id)
             for (k in listOf("maker", "function")) {
                 val v = vals[k] ?: ""
@@ -834,11 +1087,15 @@ class MainActivity : Activity() {
                 }
             }
             Toast.makeText(this, "تم حفظ البيانات", Toast.LENGTH_SHORT).show()
-            showRecords("")
+            customerPage(finalName, "")
         }
 
         val bar = newBar()
-        addBarButton(bar, "رجوع", 0) { home() }
+        addBarButton(bar, "رجوع", 0) {
+            if (preset != null) customerPage(preset, "")
+            else if (id != null) customerPage((existing["customer"] ?: "").trim(), "")
+            else home()
+        }
         addBarButton(bar, "طباعة", 3) { printHtml(recordHtml(collect())) }
         addBarButton(bar, "حفظ", 1) { doSave() }
         root.addView(bar, 0)
