@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     private val reqImport = 102
 
     private val order = listOf(
-        "date", "time", "power", "amps", "customer", "voltage", "function", "speed", "maker",
+        "customer", "date", "time", "power", "amps", "voltage", "function", "speed", "maker",
         "ext_conn", "int_conn", "connections", "turns", "wires", "net_turns", "wire_size",
         "wire_area", "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
         "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
@@ -669,7 +669,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
                 setBackgroundColor(0xFFFFFFFF.toInt())
             }
-                        val t = TextView(this)
+            val t = TextView(this)
             val fn = (d["function"] ?: "").trim()
             t.text = if (fn.isNotEmpty()) "محرك ${idx + 1} ($fn)" else "محرك ${idx + 1}"
             t.textSize = 18f
@@ -909,8 +909,77 @@ class MainActivity : Activity() {
             updateArea()
         }
 
-        order.forEach { key ->
-            if (key == "wire_pct" || key == "wire_total") return@forEach
+        fun labelView(t: String, size: Float, side: Int): TextView {
+            val tv = TextView(this)
+            tv.text = t
+            tv.textSize = size
+            tv.setTextColor(navy)
+            tv.setPadding(dp(side), dp(8), dp(side), dp(3))
+            return tv
+        }
+
+        fun makeField(key: String): EditText {
+            val value: String = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                else if (id == null && key == "time") timeFmt().format(Date())
+                else if (id == null && key == "customer" && preset != null) (preset ?: "")
+                else existing[key] ?: ""
+            val edit: EditText = if (key == "date") {
+                makeDateField()
+            } else if (key == "time") {
+                makeTimeField()
+            } else if (key == "amps" || key == "wire_area") {
+                val ro = makeReadOnly()
+                if (key == "wire_area") areaEdit = ro
+                ro
+            } else if (key == "customer") {
+                makeCombo("customer", customerNames(), lbl("customer"), true)
+            } else if (combos.containsKey(key)) {
+                makeCombo(key, db.options(key, combos[key]!!))
+            } else {
+                EditText(this).apply {
+                    if (key == "notes") { minLines = 3; gravity = Gravity.TOP }
+                    if (key in listOf("turns", "wires", "net_turns")) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                }
+            }
+            edit.setText(value)
+            edit.textSize = 16f
+            edit.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            inputs[key] = edit
+            return edit
+        }
+
+        fun addSingle(key: String) {
+            content.addView(labelView(lbl(key), 15f, 0))
+            val edit = makeField(key)
+            content.addView(edit, LinearLayout.LayoutParams(-1, dp(if (key == "notes") 110 else 50)))
+        }
+
+        fun addPair(k1: String, k2: String) {
+            val head = LinearLayout(this)
+            head.orientation = LinearLayout.HORIZONTAL
+            head.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            head.addView(labelView(lbl(k1), 14f, 3), LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(labelView(lbl(k2), 14f, 3), LinearLayout.LayoutParams(0, -2, 1f))
+            content.addView(head, LinearLayout.LayoutParams(-1, -2))
+            val prow = LinearLayout(this)
+            prow.orientation = LinearLayout.HORIZONTAL
+            prow.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            prow.addView(makeField(k1), cellLp())
+            prow.addView(makeField(k2), cellLp())
+            content.addView(prow, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        for (key in order) {
+            if (key == "time" || key == "amps" || key == "wire_pct" || key == "wire_total") continue
+
+            if (key == "date") {
+                addPair("date", "time")
+                continue
+            }
+            if (key == "power") {
+                addPair("power", "amps")
+                continue
+            }
 
             if (key == "wire_weight") {
                 val head = LinearLayout(this)
@@ -975,45 +1044,16 @@ class MainActivity : Activity() {
                 inputs["wire_weight"] = wEdit
                 inputs["wire_pct"] = pEdit
                 inputs["wire_total"] = tEdit
-                return@forEach
+                continue
             }
 
-            val label = TextView(this).apply {
-                text = lbl(key); textSize = 15f; setTextColor(navy)
-                setPadding(0, dp(8), 0, dp(3))
-            }
-            content.addView(label)
             if (key == "wire_size") {
+                content.addView(labelView(lbl(key), 15f, 0))
                 content.addView(wireBox, LinearLayout.LayoutParams(-1, -2))
-                return@forEach
+                continue
             }
-            val value = if (id == null && key == "date") SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                else if (id == null && key == "time") timeFmt().format(Date())
-                else if (id == null && key == "customer" && preset != null) preset
-                else existing[key] ?: ""
-            val edit: EditText = if (key == "date") {
-                makeDateField()
-            } else if (key == "time") {
-                makeTimeField()
-            } else if (key == "amps" || key == "wire_area") {
-                val ro = makeReadOnly()
-                if (key == "wire_area") areaEdit = ro
-                ro
-            } else if (key == "customer") {
-                makeCombo("customer", customerNames(), lbl("customer"), true)
-            } else if (combos.containsKey(key)) {
-                makeCombo(key, db.options(key, combos[key]!!))
-            } else {
-                EditText(this).apply {
-                    if (key == "notes") { minLines = 3; gravity = Gravity.TOP }
-                    if (key in listOf("turns", "wires", "net_turns")) inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                }
-            }
-            edit.setText(value)
-            edit.textSize = 16f
-            edit.layoutDirection = View.LAYOUT_DIRECTION_RTL
-            content.addView(edit, LinearLayout.LayoutParams(-1, dp(if (key == "notes") 110 else 50)))
-            inputs[key] = edit
+
+            addSingle(key)
         }
 
         val turns = inputs["turns"]!!
