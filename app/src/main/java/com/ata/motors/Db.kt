@@ -7,21 +7,23 @@ import android.database.sqlite.SQLiteOpenHelper
 
 data class MotorRecord(val id: Long, val values: Map<String, String>)
 
-class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 2) {
+class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 3) {
     val fields = listOf(
-        "date", "time", "power", "customer", "voltage", "function", "speed", "maker",
-        "ext_conn", "int_conn", "connections", "turns", "net_turns", "wires", "wire_size",
+        "date", "time", "power", "amps", "customer", "voltage", "function", "speed", "maker",
+        "ext_conn", "int_conn", "connections", "turns", "net_turns", "wires", "wire_size", "wire_area",
         "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
         "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
     )
     private val labels = mapOf(
         "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة (HP / KW)",
+        "amps" to "الأمبير (A)",
         "customer" to "اسم الزبون", "voltage" to "الفولت", "function" to "وظيفة المحرك",
         "speed" to "السرعة", "maker" to "الشركة المصنعة",
         "ext_conn" to "التوصيل الخارجي", "int_conn" to "التوصيل الداخلي",
         "connections" to "عدد الوصلات في جميع المحرك", "turns" to "عدد اللفات",
         "net_turns" to "عدد اللفات الصافي", "wires" to "عدد الأسلاك",
-        "wire_size" to "قياس الأسلاك", "step_type" to "نوع الخطوة",
+        "wire_size" to "قياس الأسلاك", "wire_area" to "مساحة المقطع الكلية (mm²)",
+        "step_type" to "نوع الخطوة",
         "step_value" to "قيمة الخطوة", "winding" to "طريقة اللف",
         "sheet_len" to "طول الصاج (Cm)", "sheet_dia" to "قطر الصاج (Cm)",
         "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (Kg)",
@@ -38,12 +40,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 2) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            for (c in listOf("wire_pct", "wire_total")) {
-                try {
-                    db.execSQL("ALTER TABLE motors ADD COLUMN \"$c\" TEXT")
-                } catch (e: Exception) {
-                }
+        for (c in listOf("wire_pct", "wire_total", "amps", "wire_area")) {
+            try {
+                db.execSQL("ALTER TABLE motors ADD COLUMN \"$c\" TEXT")
+            } catch (e: Exception) {
             }
         }
     }
