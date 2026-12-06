@@ -669,8 +669,9 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
                 setBackgroundColor(0xFFFFFFFF.toInt())
             }
-            val t = TextView(this)
-            t.text = "محرك ${idx + 1}"
+                        val t = TextView(this)
+            val fn = (d["function"] ?: "").trim()
+            t.text = if (fn.isNotEmpty()) "محرك ${idx + 1} ($fn)" else "محرك ${idx + 1}"
             t.textSize = 18f
             t.setTextColor(navy)
             t.typeface = Typeface.DEFAULT_BOLD
