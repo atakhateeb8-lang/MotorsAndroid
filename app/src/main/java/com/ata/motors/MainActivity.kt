@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.Dialog
 import android.app.TimePickerDialog
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -42,6 +44,10 @@ class MainActivity : Activity() {
     private var dimBmp: Bitmap? = null
     private val reqExport = 101
     private val reqImport = 102
+    private val reqCamera = 103
+    private val reqGallery = 104
+    private var cameraName: String? = null
+    private var onPhotosAdded: ((List<String>) -> Unit)? = null
 
     private val order = listOf(
         "customer", "date", "time", "power", "amps", "voltage", "function", "speed", "maker",
@@ -227,6 +233,10 @@ class MainActivity : Activity() {
         return e
     }
 
+    private fun deletePhotosOf(v: Map<String, String>) {
+        PhotoUtil.deleteFiles(this, PhotoUtil.parse(v["photos"]))
+    }
+
     // ---------- dimensions picture ----------
 
     private fun getDimBitmap(): Bitmap? {
@@ -278,6 +288,96 @@ class MainActivity : Activity() {
         frame.addView(close, lp)
         dlg.setContentView(frame)
         dlg.show()
+    }
+
+    // ---------- motor photos ----------
+
+    private fun showPhotoViewer(names: List<String>, start: Int) {
+        if (names.isEmpty()) return
+        val dlg = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(0xFF000000.toInt())
+        val holder = FrameLayout(this)
+        frame.addView(holder, FrameLayout.LayoutParams(-1, -1))
+        val counter = TextView(this)
+        counter.setTextColor(0xFFFFFFFF.toInt())
+        counter.textSize = 16f
+        counter.gravity = Gravity.CENTER
+        counter.setPadding(0, 0, 0, dp(24))
+        frame.addView(counter, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val cur = intArrayOf(if (start >= 0 && start < names.size) start else 0)
+
+        fun show(i: Int) {
+            cur[0] = i
+            holder.removeAllViews()
+            val bmp = PhotoUtil.thumb(this, names[i], 1800)
+            if (bmp != null) {
+                val z = ZoomImageView(this)
+                z.setImageBitmap(bmp)
+                holder.addView(z, FrameLayout.LayoutParams(-1, -1))
+            }
+            counter.text = "${i + 1} / ${names.size}"
+        }
+        show(cur[0])
+
+        if (names.size > 1) {
+            val prev = Button(this)
+            prev.text = "‹"
+            prev.textSize = 26f
+            styleButton(prev, 0)
+            prev.setOnClickListener { show((cur[0] - 1 + names.size) % names.size) }
+            val lpP = FrameLayout.LayoutParams(dp(52), dp(64), Gravity.LEFT or Gravity.CENTER_VERTICAL)
+            lpP.setMargins(dp(6), 0, 0, 0)
+            frame.addView(prev, lpP)
+            val next = Button(this)
+            next.text = "›"
+            next.textSize = 26f
+            styleButton(next, 0)
+            next.setOnClickListener { show((cur[0] + 1) % names.size) }
+            val lpN = FrameLayout.LayoutParams(dp(52), dp(64), Gravity.RIGHT or Gravity.CENTER_VERTICAL)
+            lpN.setMargins(0, 0, dp(6), 0)
+            frame.addView(next, lpN)
+        }
+
+        val close = Button(this)
+        close.text = "✕ إغلاق"
+        close.isAllCaps = false
+        close.textSize = 15f
+        styleButton(close, 2)
+        close.setOnClickListener { dlg.dismiss() }
+        val lp = FrameLayout.LayoutParams(dp(110), dp(48), Gravity.TOP or Gravity.END)
+        lp.setMargins(dp(12), dp(36), dp(12), 0)
+        frame.addView(close, lp)
+        dlg.setContentView(frame)
+        dlg.show()
+    }
+
+    private fun startCamera() {
+        val name = PhotoUtil.newName()
+        try {
+            val uri = PhotoUtil.uriFor(name)
+            val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            i.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            i.clipData = ClipData.newRawUri("photo", uri)
+            cameraName = name
+            startActivityForResult(i, reqCamera)
+        } catch (e: Exception) {
+            cameraName = null
+            Toast.makeText(this, "تعذر فتح الكاميرا", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun startGallery() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "image/*"
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            startActivityForResult(i, reqGallery)
+        } catch (e: Exception) {
+            Toast.makeText(this, "تعذر فتح المعرض", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ---------- home ----------
@@ -383,7 +483,8 @@ class MainActivity : Activity() {
         content.addView(View(this), LinearLayout.LayoutParams(-1, dp(16)))
 
         setContentView(root)
-    }    // ---------- Export / Import ----------
+    }
+        // ---------- Export / Import ----------
 
     private fun startExport() {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
@@ -411,6 +512,50 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == reqCamera) {
+            val nm = cameraName
+            cameraName = null
+            if (nm == null) return
+            val f = PhotoUtil.file(this, nm)
+            if (resultCode == RESULT_OK && f.exists() && f.length() > 0L && PhotoUtil.normalize(f, 1600)) {
+                onPhotosAdded?.invoke(listOf(nm))
+            } else {
+                f.delete()
+                if (resultCode == RESULT_OK) Toast.makeText(this, "لم تُحفظ الصورة", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+
+        if (requestCode == reqGallery) {
+            if (resultCode != RESULT_OK || data == null) return
+            val uris = ArrayList<Uri>()
+            val cd = data.clipData
+            if (cd != null) {
+                for (i in 0 until cd.itemCount) uris.add(cd.getItemAt(i).uri)
+            } else {
+                val u = data.data
+                if (u != null) uris.add(u)
+            }
+            if (uris.isEmpty()) return
+            Toast.makeText(this, "جارٍ معالجة الصور...", Toast.LENGTH_SHORT).show()
+            Thread {
+                val names = ArrayList<String>()
+                for (u in uris) {
+                    val n = PhotoUtil.importUri(this, u)
+                    if (n != null) names.add(n)
+                }
+                runOnUiThread {
+                    if (names.isEmpty()) {
+                        Toast.makeText(this, "تعذر قراءة الصور", Toast.LENGTH_LONG).show()
+                    } else {
+                        onPhotosAdded?.invoke(names)
+                    }
+                }
+            }.start()
+            return
+        }
+
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (requestCode == reqExport) doExport(uri)
@@ -634,7 +779,10 @@ class MainActivity : Activity() {
                     .setMessage("سيتم حذف الزبون $name وجميع محركاته (${all.size}).\nهل تريد المتابعة؟")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("حذف") { _, _ ->
-                        for (x in all) { db.delete(x.id) }
+                        for (x in all) {
+                            deletePhotosOf(x.values)
+                            db.delete(x.id)
+                        }
                         showRecords(query)
                     }.show()
             }
@@ -679,7 +827,9 @@ class MainActivity : Activity() {
             t.setOnClickListener { form(r.id, null) }
             card.addView(t)
             val ampText = if ((d["amps"] ?: "").isNotBlank()) (d["amps"] ?: "") + " A" else ""
-            val info = listOf(d["date"] ?: "", d["power"] ?: "", ampText).filter { it.isNotBlank() }.joinToString("   |   ")
+            val pc = PhotoUtil.parse(d["photos"]).size
+            val photoText = if (pc > 0) "📷 $pc" else ""
+            val info = listOf(d["date"] ?: "", d["power"] ?: "", ampText, photoText).filter { it.isNotBlank() }.joinToString("   |   ")
             val s = TextView(this)
             s.text = info
             s.textSize = 14f
@@ -693,6 +843,7 @@ class MainActivity : Activity() {
                     .setMessage("هل تريد حذف محرك ${idx + 1} للزبون $name؟")
                     .setNegativeButton("إلغاء", null)
                     .setPositiveButton("حذف") { _, _ ->
+                        deletePhotosOf(r.values)
                         db.delete(r.id)
                         if (motors.size <= 1) showRecords(backQuery) else customerPage(name, backQuery)
                     }.show()
@@ -702,7 +853,8 @@ class MainActivity : Activity() {
             content.addView(card, lp)
         }
         setContentView(root)
-    }    private fun makeCombo(key: String, options: List<String>, title: String = lbl(key), otherFirst: Boolean = false): EditText {
+    }
+        private fun makeCombo(key: String, options: List<String>, title: String = lbl(key), otherFirst: Boolean = false): EditText {
         val view = EditText(this)
         view.isFocusable = false
         view.isFocusableInTouchMode = false
@@ -800,11 +952,21 @@ class MainActivity : Activity() {
                 rows.append("<tr><td class='k'>" + esc(lbl(k)) + "</td><td>" + vv + "</td></tr>")
             }
         }
+        val imgs = StringBuilder()
+        for (n in PhotoUtil.parse(values["photos"])) {
+            val b64 = PhotoUtil.base64(this, n, 900)
+            if (b64 != null) {
+                imgs.append("<img class='ph' src='data:image/jpeg;base64,").append(b64).append("'>")
+            }
+        }
+        val photosHtml = if (imgs.isNotEmpty()) "<h3>صور المحرك</h3><div>" + imgs.toString() + "</div>" else ""
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val css = "body{font-family:sans-serif;font-size:15px;padding:12px}" +
             "h2{text-align:center;color:#203D63}" +
+            "h3{color:#203D63}" +
             ".hdr{direction:ltr;text-align:center;font-weight:bold;color:#203D63;border-bottom:2px solid #203D63;padding-bottom:6px;margin-bottom:6px}" +
             ".dt{text-align:center;font-size:12px;color:#555}" +
+            ".ph{width:48%;margin:1%;border:1px solid #888}" +
             "table{width:100%;border-collapse:collapse}" +
             "td{border:1px solid #888;padding:6px 8px}" +
             "td.k{background:#EEF2F7;width:38%;font-weight:bold}"
@@ -812,7 +974,7 @@ class MainActivity : Activity() {
             "</style></head><body>" +
             "<div class='hdr'>Ata Al-Khateeb &nbsp;|&nbsp; 0598-158-638 &nbsp;|&nbsp; WhatsApp: +972 598-158-638</div>" +
             "<div class='dt'>تاريخ الطباعة: " + today + "</div>" +
-            "<h2>سجل محرك كهربائي</h2><table>" + rows.toString() + "</table></body></html>"
+            "<h2>سجل محرك كهربائي</h2><table>" + rows.toString() + "</table>" + photosHtml + "</body></html>"
     }
 
     private fun printHtml(html: String) {
@@ -844,6 +1006,16 @@ class MainActivity : Activity() {
         wireBox.layoutDirection = View.LAYOUT_DIRECTION_RTL
         var pendingWires: List<String> = (existing["wire_size"] ?: "").split(" / ").map { it.trim() }.filter { it.isNotEmpty() }
         var areaEdit: EditText? = null
+
+        val photoNames = ArrayList<String>(PhotoUtil.parse(existing["photos"]))
+        val addedNames = ArrayList<String>()
+        val removedNames = ArrayList<String>()
+        val photoStrip = LinearLayout(this)
+        photoStrip.orientation = LinearLayout.HORIZONTAL
+        photoStrip.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val photoInfo = TextView(this)
+        photoInfo.textSize = 13f
+        photoInfo.setPadding(0, 0, 0, dp(4))
 
         val combos = mapOf(
             "power" to powerOptions(),
@@ -907,6 +1079,51 @@ class MainActivity : Activity() {
                 }
             }
             updateArea()
+        }
+
+        fun rebuildPhotos() {
+            photoStrip.removeAllViews()
+            photoInfo.text = if (photoNames.isEmpty()) "لا توجد صور بعد" else "عدد الصور: ${photoNames.size}"
+            for (idx in photoNames.indices) {
+                val nm = photoNames[idx]
+                val cell = FrameLayout(this)
+                val iv = ImageView(this)
+                iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                iv.setBackgroundColor(0xFFDDE3EC.toInt())
+                val tb = PhotoUtil.thumb(this, nm, 300)
+                if (tb != null) iv.setImageBitmap(tb)
+                iv.setOnClickListener { showPhotoViewer(ArrayList<String>(photoNames), idx) }
+                cell.addView(iv, FrameLayout.LayoutParams(dp(96), dp(96)))
+                val x = TextView(this)
+                x.text = "✕"
+                x.setTextColor(0xFFFFFFFF.toInt())
+                x.textSize = 14f
+                x.gravity = Gravity.CENTER
+                x.setBackgroundColor(0xCCCB2D2D.toInt())
+                x.setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("حذف الصورة")
+                        .setMessage("هل تريد حذف هذه الصورة؟")
+                        .setNegativeButton("إلغاء", null)
+                        .setPositiveButton("حذف") { _, _ ->
+                            photoNames.remove(nm)
+                            removedNames.add(nm)
+                            rebuildPhotos()
+                        }.show()
+                }
+                cell.addView(x, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.RIGHT))
+                val lp = LinearLayout.LayoutParams(dp(96), dp(96))
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4))
+                photoStrip.addView(cell, lp)
+            }
+        }
+
+        val onAdd: (List<String>) -> Unit = { names ->
+            for (n in names) {
+                photoNames.add(n)
+                addedNames.add(n)
+            }
+            rebuildPhotos()
         }
 
         fun labelView(t: String, size: Float, side: Int): TextView {
@@ -1056,6 +1273,26 @@ class MainActivity : Activity() {
             addSingle(key)
         }
 
+        // ---- photos section ----
+        content.addView(labelView("صور المحرك", 15f, 0))
+        content.addView(photoInfo, LinearLayout.LayoutParams(-1, -2))
+        val hs = HorizontalScrollView(this)
+        hs.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        hs.addView(photoStrip)
+        content.addView(hs, LinearLayout.LayoutParams(-1, -2))
+        val photoBar = newBar()
+        addBarButton(photoBar, "📷 التقاط صورة", 1) {
+            onPhotosAdded = onAdd
+            startCamera()
+        }
+        addBarButton(photoBar, "🖼 من المعرض", 0) {
+            onPhotosAdded = onAdd
+            startGallery()
+        }
+        content.addView(photoBar, LinearLayout.LayoutParams(-1, -2))
+        content.addView(View(this), LinearLayout.LayoutParams(-1, dp(16)))
+        rebuildPhotos()
+
         val turns = inputs["turns"]!!
         val wires = inputs["wires"]!!
         val net = inputs["net_turns"]!!
@@ -1104,6 +1341,7 @@ class MainActivity : Activity() {
             val vals = HashMap<String, String>()
             for ((k, v) in inputs) vals[k] = v.text.toString().trim()
             vals["wire_size"] = wireFields.map { it.text.toString().trim() }.filter { it.isNotEmpty() }.joinToString(" / ")
+            vals["photos"] = PhotoUtil.join(photoNames)
             return vals
         }
 
@@ -1118,6 +1356,7 @@ class MainActivity : Activity() {
             val finalName = canon ?: typed
             vals["customer"] = finalName
             db.save(vals, id)
+            PhotoUtil.deleteFiles(this, removedNames.filter { !photoNames.contains(it) })
             for (k in listOf("maker", "function")) {
                 val v = vals[k] ?: ""
                 if (v.isNotEmpty()) {
@@ -1133,6 +1372,7 @@ class MainActivity : Activity() {
 
         val bar = newBar()
         addBarButton(bar, "رجوع", 0) {
+            PhotoUtil.deleteFiles(this, addedNames)
             if (preset != null) customerPage(preset, "")
             else if (id != null) customerPage((existing["customer"] ?: "").trim(), "")
             else home()
