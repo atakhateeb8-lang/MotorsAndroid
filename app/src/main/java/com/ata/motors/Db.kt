@@ -7,12 +7,12 @@ import android.database.sqlite.SQLiteOpenHelper
 
 data class MotorRecord(val id: Long, val values: Map<String, String>)
 
-class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 3) {
+class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 4) {
     val fields = listOf(
         "date", "time", "power", "amps", "customer", "voltage", "function", "speed", "maker",
         "ext_conn", "int_conn", "connections", "turns", "net_turns", "wires", "wire_size", "wire_area",
         "step_type", "step_value", "winding", "sheet_len", "sheet_dia", "slots",
-        "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes"
+        "wire_weight", "wire_pct", "wire_total", "burn_cause", "notes", "photos"
     )
     private val labels = mapOf(
         "date" to "التاريخ", "time" to "الوقت", "power" to "القدرة (HP / KW)",
@@ -28,7 +28,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 3) {
         "sheet_len" to "طول الصاج (Cm)", "sheet_dia" to "قطر الصاج (Cm)",
         "slots" to "عدد المجاري", "wire_weight" to "وزن السلك (Kg)",
         "wire_pct" to "نسبة الزيادة", "wire_total" to "الوزن بعد الزيادة (Kg)",
-        "burn_cause" to "سبب الحرق", "notes" to "ملاحظات"
+        "burn_cause" to "سبب الحرق", "notes" to "ملاحظات", "photos" to "الصور"
     )
     fun label(key: String) = labels[key] ?: key
 
@@ -40,7 +40,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "motors.db", null, 3) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        for (c in listOf("wire_pct", "wire_total", "amps", "wire_area")) {
+        for (c in listOf("wire_pct", "wire_total", "amps", "wire_area", "photos")) {
             try {
                 db.execSQL("ALTER TABLE motors ADD COLUMN \"$c\" TEXT")
             } catch (e: Exception) {
