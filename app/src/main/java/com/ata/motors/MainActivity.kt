@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             "speed" to listOf("2800 — 2 قطب","1400 — 4 قطب","900 — 6 قطب","750 — 8 قطب","600 — 10 قطب","500 — 12 قطب","428 — 14 قطب","375 — 16 قطب","333 — 18 قطب","300 — 20 قطب"),
             "ext_conn" to listOf("دلتا Δ","ستار Y","ستار دلتا Y/Δ"),
             "int_conn" to listOf("توالي","توازي","توالي توازي"),
-            "connections" to (6..36 step 3).map { it.toString() },
+            "connections" to (3..36 step 3).map { it.toString() },
             "step_type" to listOf("درج","عادي"),
             "step_value" to (2..31).map { "1-$it" },
             "winding" to listOf("ملف 1 مجرى عادي","ملف 1 مجرى مقسوم","ملفين في المجرى"),
